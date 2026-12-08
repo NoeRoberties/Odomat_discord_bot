@@ -1,12 +1,13 @@
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 import json
 import random
 import time
+import datetime
+from datetime import date
 import os
 from dotenv import load_dotenv
-from datetime import date
 
 load_dotenv()
 
@@ -15,11 +16,15 @@ WELCOME_CHANNEL_ID = int(os.getenv("WELCOME_CHANNEL_ID"))
 RULES_CHANNEL_ID = int(os.getenv("RULES_CHANNEL_ID"))
 PUZZLE_CHANNEL_ID = int(os.getenv("PUZZLE_CHANNEL_ID"))
 
+ROLE_DAILY_CHAMP = int(os.getenv("ROLE_DAILY_CHAMP"))
+ROLE_ALLTIME_SCRAP = int(os.getenv("ROLE_ALLTIME_SCRAP"))
+ROLE_DEEPEST_KM = int(os.getenv("ROLE_DEEPEST_KM"))
+
 SELF_ROLES = {
-    "Official News": (int(os.getenv("OFFICIAL_NEWS")), discord.ButtonStyle.primary, "📢"),
-    "Patch Notes": (int(os.getenv("PATCH_NOTES")), discord.ButtonStyle.success, "🛠️"),
-    "Polls": (int(os.getenv("POLLS")), discord.ButtonStyle.secondary, "📊"),
-    "Playtest Alerts": (int(os.getenv("PLAYTEST_ALERTS")), discord.ButtonStyle.danger, "🎮"),
+    "Official News": (int(os.getenv("OFFICIAL_NEWS")), discord.ButtonStyle.primary),
+    "Patch Notes": (int(os.getenv("PATCH_NOTES")), discord.ButtonStyle.success),
+    "Polls": (int(os.getenv("POLLS")), discord.ButtonStyle.secondary),
+    "Playtest Alerts": (int(os.getenv("PLAYTEST_ALERTS")), discord.ButtonStyle.danger),
 }
 
 DATA_FILE = "dive_data.json"
@@ -32,11 +37,10 @@ TEST_MODE = True
 # PERSISTENT ROLE BUTTONS
 # ==========================================
 class RoleButton(discord.ui.Button):
-    def __init__(self, label: str, role_id: int, style: discord.ButtonStyle, emoji: str):
+    def __init__(self, label: str, role_id: int, style: discord.ButtonStyle):
         super().__init__(
             label=label,
             style=style,
-            emoji=emoji,
             custom_id=f"role_btn:{role_id}",
         )
         self.role_id = role_id
@@ -55,15 +59,15 @@ class RoleButton(discord.ui.Button):
         else:
             await interaction.user.add_roles(role)
             await interaction.response.send_message(
-                f"Added **{role.name}**!", ephemeral=True
+                f"Added **{role.name}**.", ephemeral=True
             )
 
 
 class RoleView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
-        for label, (role_id, style, emoji) in SELF_ROLES.items():
-            self.add_item(RoleButton(label, role_id, style, emoji))
+        for label, (role_id, style) in SELF_ROLES.items():
+            self.add_item(RoleButton(label, role_id, style))
 
 
 # ==========================================
@@ -77,6 +81,8 @@ class GameBot(commands.Bot):
 
     async def setup_hook(self):
         self.add_view(RoleView())
+        if not daily_title_reset.is_running():
+            daily_title_reset.start()
         await self.tree.sync()
 
     async def on_ready(self):
@@ -96,7 +102,7 @@ async def on_member_join(member: discord.Member):
         return
 
     embed = discord.Embed(
-        title=f"Welcome to {member.guild.name}!",
+        title=f"Welcome to {member.guild.name}",
         description=(
             f"Hey {member.mention}, glad you made it.\n\n"
             "• Check out the rules channel to get oriented.\n"
@@ -123,7 +129,7 @@ async def post_rules(interaction: discord.Interaction):
         return
 
     embed = discord.Embed(
-        title="📜 Server Rules",
+        title="Server Rules",
         description="Welcome to the community. Follow these to keep things fun for everyone:",
         color=discord.Color.gold(),
     )
@@ -161,7 +167,7 @@ async def post_roles(interaction: discord.Interaction):
         return
 
     embed = discord.Embed(
-        title="🎭 Choose Your Roles",
+        title="Choose Your Roles",
         description="Click a button below to toggle your notification roles.",
         color=discord.Color.teal(),
     )
@@ -170,7 +176,7 @@ async def post_roles(interaction: discord.Interaction):
 
 
 # ==========================================
-# 4. BLACK SAND EXPEDITION & WORKSHOP
+# 4. BLACK SAND EXPEDITION, WORKSHOP & TITLES
 # ==========================================
 UPGRADES = {
     "battery": {
@@ -233,6 +239,7 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
     p.setdefault("best_distance", old_depth)     # All-time furthest km
     p.setdefault("last_explore_ts", 0)           # Unix timestamp for 1h cooldown
     p.setdefault("upgrades", {"battery": 0, "chassis": 0, "scanner": 0, "cargo": 0})
+    p.setdefault("badges", [])
 
     # Auto-reset daily stats when a new day starts
     today = str(date.today())
@@ -242,6 +249,57 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
         p["daily_best_distance"] = 0
 
     return p
+
+
+async def sync_server_titles(guild: discord.Guild):
+    data = load_dive_data()
+    if not data:
+        return
+
+    today = str(date.today())
+
+    todays_players = [
+        (uid, p) for uid, p in data.items()
+        if p.get("daily_date") == today and p.get("daily_scrap", 0) > 0
+    ]
+    daily_winner_id = max(todays_players, key=lambda x: x[1]["daily_scrap"])[0] if todays_players else None
+
+    alltime_players = [(uid, p) for uid, p in data.items() if p.get("lifetime_scrap", 0) > 0]
+    apex_winner_id = max(alltime_players, key=lambda x: x[1]["lifetime_scrap"])[0] if alltime_players else None
+
+    distance_players = [(uid, p) for uid, p in data.items() if p.get("best_distance", 0) > 0]
+    deepest_winner_id = max(distance_players, key=lambda x: x[1]["best_distance"])[0] if distance_players else None
+
+    async def assign_unique_role(role_id: int, winner_uid: str | None, badge_key: str = None):
+        role = guild.get_role(role_id)
+        if not role:
+            return
+        winner_int = int(winner_uid) if winner_uid else None
+
+        for member in role.members:
+            if member.id != winner_int:
+                await member.remove_roles(role, reason="CASI title transferred")
+
+        if winner_int:
+            member = guild.get_member(winner_int)
+            if member and role not in member.roles:
+                await member.add_roles(role, reason="CASI record achieved")
+            if badge_key and winner_uid in data:
+                badges = data[winner_uid].setdefault("badges", [])
+                if badge_key not in badges:
+                    badges.append(badge_key)
+
+    await assign_unique_role(ROLE_DAILY_CHAMP, daily_winner_id, "👑 Daily #1")
+    await assign_unique_role(ROLE_ALLTIME_SCRAP, apex_winner_id, "💎 All-Time Apex")
+    await assign_unique_role(ROLE_DEEPEST_KM, deepest_winner_id, "🧭 Deepest Pathfinder")
+    save_dive_data(data)
+
+
+@tasks.loop(time=datetime.time(hour=0, minute=1))  # Runs daily at 00:01
+async def daily_title_reset():
+    for guild in bot.guilds:
+        await sync_server_titles(guild)
+
 
 class DesertExploreView(discord.ui.View):
     def __init__(self, user: discord.Member, upgrades: dict):
@@ -267,23 +325,23 @@ class DesertExploreView(discord.ui.View):
         if status == "returned":
             color = discord.Color.green()
             title = "Return Successful — Back Inside Albetri"
-            headline = f"### ✅ BANKED +{self.scrap} SCRAP"
+            headline = f"### BANKED +{self.scrap} SCRAP"
         elif status == "destroyed":
             color = discord.Color.red()
-            title = "💀 Signal Lost — Unit Shut Down in the Black Sand"
-            headline = "### 💥 UNIT DESTROYED — LOOT LOST"
+            title = "Signal Lost — Unit Shut Down in the Black Sand"
+            headline = "### UNIT DESTROYED — LOOT LOST"
         elif self.last_outcome == "loot":
             color = discord.Color.gold()
             title = f"Black Sand Expedition — {self.distance} km"
-            headline = f"### ✨ SALVAGE FOUND: +{self.last_gain} SCRAP!"
+            headline = f"### SALVAGE FOUND: +{self.last_gain} SCRAP"
         elif self.last_outcome == "hazard":
             color = discord.Color.orange()
             title = f"Black Sand Expedition — {self.distance} km"
-            headline = f"### ⚠️ HAZARD HIT: -{self.last_drain} BATTERY!"
+            headline = f"### ⚠️ HAZARD HIT: -{self.last_drain} BATTERY"
         else:
             color = discord.Color.purple()
             title = f"Black Sand Expedition — {self.distance} km"
-            headline = "### 🛰️ EXPEDITION INITIALIZED"
+            headline = "### EXPEDITION INITIALIZED"
 
         pct = (self.battery / self.max_battery) * 100
         bars = max(0, round((self.battery / self.max_battery) * 10))
@@ -303,8 +361,8 @@ class DesertExploreView(discord.ui.View):
             description=f"{headline}\n{self.last_event}",
             color=color,
         )
-        embed.add_field(name="🔋 Battery", value=battery_text, inline=False)
-        embed.add_field(name="🔩 Unbanked Scrap", value=scrap_text, inline=True)
+        embed.add_field(name="Battery", value=battery_text, inline=False)
+        embed.add_field(name="Unbanked Scrap", value=scrap_text, inline=True)
         embed.add_field(name="Distance", value=f"**{self.distance} km**", inline=True)
         embed.set_footer(text=f"Operator: {self.user_name} • Further into the desert = higher scrap, deadlier hazards")
         return embed
@@ -313,7 +371,7 @@ class DesertExploreView(discord.ui.View):
         for item in self.children:
             item.disabled = True
 
-    @discord.ui.button(label="Push Further", style=discord.ButtonStyle.primary, emoji="⬇️")
+    @discord.ui.button(label="Push Further", style=discord.ButtonStyle.primary)
     async def push_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.user_id:
             await interaction.response.send_message(
@@ -369,7 +427,7 @@ class DesertExploreView(discord.ui.View):
 
         await interaction.response.edit_message(embed=self.build_embed("active"), view=self)
 
-    @discord.ui.button(label="Return to Albetri", style=discord.ButtonStyle.success, emoji="📡")
+    @discord.ui.button(label="Return to Albetri", style=discord.ButtonStyle.success)
     async def return_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.user_id:
             await interaction.response.send_message("This isn't your expedition!", ephemeral=True)
@@ -384,6 +442,9 @@ class DesertExploreView(discord.ui.View):
         player["daily_best_distance"] = max(player["daily_best_distance"], self.distance)
         save_dive_data(data)
 
+        if interaction.guild:
+            await sync_server_titles(interaction.guild)
+
         self.last_event = (
             f"Today's Scrap: **{player['daily_scrap']}** • Wallet: **{player['scrap']} Scrap**.\n"
             "Use `/workshop` to upgrade your unit's modules."
@@ -394,6 +455,13 @@ class DesertExploreView(discord.ui.View):
 
 
 class WorkshopView(discord.ui.View):
+    BUTTON_META = {
+        "battery": ("Power Cell", "+20 Bat"),
+        "chassis": ("Chassis", "-8% Drain"),
+        "scanner": ("Scanner", "-4% Risk"),
+        "cargo":   ("Cargo Bay", "+25% Scrap"),
+    }
+
     def __init__(self, user: discord.Member):
         super().__init__(timeout=180)
         self.user_id = user.id
@@ -403,32 +471,16 @@ class WorkshopView(discord.ui.View):
     def build_embed(self) -> discord.Embed:
         data = load_dive_data()
         player = get_player(data, self.user_id, self.user_name)
-        upgrades = player["upgrades"]
 
         embed = discord.Embed(
-            title="🛠️ Albetri Module Workshop",
+            title="Albetri Module Workshop",
             description=(
-                f"Spendable Scrap: **🔩 {player['scrap']}**\n"
-                f"Lifetime Scrap: **{player['lifetime_scrap']}** • Best Distance: **{player['best_distance']} km**"
+                f"Spendable Scrap: **{player['scrap']}**\n"
+                f"Lifetime Scrap: **{player['lifetime_scrap']}** • Best Distance: **{player['best_distance']} km**\n\n"
+                "Select a module below to upgrade:"
             ),
             color=discord.Color.teal(),
         )
-
-        for key, info in UPGRADES.items():
-            lvl = upgrades[key]
-            max_lvl = info["max_level"]
-            if lvl >= max_lvl:
-                cost_str = "**MAXED**"
-            else:
-                cost = get_upgrade_cost(key, lvl)
-                cost_str = f"Next: **{cost} Scrap**"
-
-            embed.add_field(
-                name=f"{info['name']} (Lv {lvl}/{max_lvl})",
-                value=f"{info['desc']}\n{cost_str}",
-                inline=True,
-            )
-
         embed.set_footer(text="Spending scrap does not lower your /leaderboard rank.")
         return embed
 
@@ -438,18 +490,24 @@ class WorkshopView(discord.ui.View):
         player = get_player(data, self.user_id, self.user_name)
         upgrades = player["upgrades"]
 
-        for key, info in UPGRADES.items():
+        for idx, (key, info) in enumerate(UPGRADES.items()):
             lvl = upgrades[key]
             max_lvl = info["max_level"]
             is_maxed = lvl >= max_lvl
             cost = 0 if is_maxed else get_upgrade_cost(key, lvl)
             can_afford = (not is_maxed) and (player["scrap"] >= cost)
 
-            label = f"{info['name']} (MAX)" if is_maxed else f"Upgrade {info['name']} ({cost})"
+            short_name, short_bonus = self.BUTTON_META[key]
+            if is_maxed:
+                label = f"{short_name} (MAX) • {short_bonus}"
+            else:
+                label = f"{short_name} ({lvl}/{max_lvl}) • {short_bonus} • {cost}"
+
             btn = discord.ui.Button(
                 label=label,
                 style=discord.ButtonStyle.success if can_afford else discord.ButtonStyle.secondary,
                 disabled=not can_afford,
+                row=idx // 2,  # Clean 2x2 grid
             )
 
             async def make_callback(interaction: discord.Interaction, module_key=key):
@@ -499,7 +557,7 @@ async def explore(interaction: discord.Interaction):
         remaining = int(COOLDOWN_SECONDS - elapsed)
         mins, secs = divmod(remaining, 60)
         await interaction.response.send_message(
-            f"🔋 Your unit is still recharging. Next expedition available in **{mins}m {secs}s**.",
+            f"Your unit is still recharging. Next expedition available in **{mins}m {secs}s**.",
             ephemeral=True,
         )
         return
@@ -560,5 +618,152 @@ async def leaderboard(interaction: discord.Interaction):
     )
     embed.set_footer(text="Resets every day at midnight.")
     await interaction.response.send_message(embed=embed)
+
+
+@bot.tree.command(name="stats", description="Inspect a player's robot modules and expedition stats")
+@app_commands.describe(player="The player to inspect (leave empty to check your own stats)")
+async def stats(interaction: discord.Interaction, player: discord.Member = None):
+    if interaction.channel_id != PUZZLE_CHANNEL_ID:
+        await interaction.response.send_message(
+            f"Player stats can only be checked in <#{PUZZLE_CHANNEL_ID}>.", ephemeral=True
+        )
+        return
+
+    target = player or interaction.user
+    data = load_dive_data()
+    uid = str(target.id)
+
+    if uid not in data:
+        await interaction.response.send_message(
+            f"**{target.display_name}** hasn't launched any expeditions yet.", ephemeral=True
+        )
+        return
+
+    p = data[uid]
+    upgrades = p.get("upgrades", {"battery": 0, "chassis": 0, "scanner": 0, "cargo": 0})
+
+    bat_lvl = upgrades.get("battery", 0)
+    cha_lvl = upgrades.get("chassis", 0)
+    sca_lvl = upgrades.get("scanner", 0)
+    car_lvl = upgrades.get("cargo", 0)
+
+    max_battery = 100 + (bat_lvl * 20)
+    drain_reduction = cha_lvl * 8
+    hazard_reduction = sca_lvl * 4
+    start_hazard = max(10, 34 - hazard_reduction)
+    max_hazard = max(10, 68 - hazard_reduction)
+    scrap_bonus = car_lvl * 25
+
+    today = str(date.today())
+    if p.get("daily_date") == today:
+        daily_scrap = p.get("daily_scrap", 0)
+        daily_km = p.get("daily_best_distance", 0)
+    else:
+        daily_scrap = 0
+        daily_km = 0
+
+    embed = discord.Embed(
+        title=f"Unit Diagnostics — {target.display_name}",
+        color=discord.Color.blurple(),
+    )
+    embed.set_thumbnail(url=target.display_avatar.url)
+
+    embed.add_field(
+        name="Expedition Records",
+        value=(
+            f"**Wallet:** {p.get('scrap', 0)} Scrap\n"
+            f"**Today:** {daily_scrap} Scrap *(Best: {daily_km} km)*\n"
+            f"**All-Time:** {p.get('lifetime_scrap', 0)} Scrap *(Best: {p.get('best_distance', 0)} km)*"
+        ),
+        inline=False,
+    )
+
+    badges = p.get("badges", [])
+    badge_text = " • ".join(badges) if badges else "*No badges earned yet*"
+    embed.add_field(name="Earned Badges", value=badge_text, inline=False)
+
+    embed.add_field(
+        name=f"Power Cell (Lv {bat_lvl}/{UPGRADES['battery']['max_level']})",
+        value=f"Max Battery: **{max_battery}**",
+        inline=True,
+    )
+    embed.add_field(
+        name=f"Reinforced Chassis (Lv {cha_lvl}/{UPGRADES['chassis']['max_level']})",
+        value=f"Battery Drain: **-{drain_reduction}%**",
+        inline=True,
+    )
+    embed.add_field(
+        name=f"Optical Scanner (Lv {sca_lvl}/{UPGRADES['scanner']['max_level']})",
+        value=f"Hazard Reduction: **-{hazard_reduction}%**\n*(Risk: {start_hazard}% → {max_hazard}%)*",
+        inline=True,
+    )
+    embed.add_field(
+        name=f"Cargo Bay (Lv {car_lvl}/{UPGRADES['cargo']['max_level']})",
+        value=f"Scrap Yield: **+{scrap_bonus}%** *(x{1 + scrap_bonus / 100:.2f})*",
+        inline=True,
+    )
+
+    await interaction.response.send_message(embed=embed)
+
+
+# ==========================================
+# 5. GAME GUIDE & HELP COMMANDS
+# ==========================================
+def build_game_guide_embed() -> discord.Embed:
+    embed = discord.Embed(
+        title="CASI Field Manual — Black Sand Expedition",
+        description=(
+            "Venture beyond Albetri's outer wall into the black sand, scavenge scrap from the ruins, "
+            "and upgrade your automaton to survive deeper sectors."
+        ),
+        color=discord.Color.blurple(),
+    )
+    embed.add_field(
+        name="Available Commands",
+        value=(
+            "• **`/explore`** — Launch an expedition (1 per hour). Click **Push Further** for higher scrap "
+            "multipliers, or **Return to Albetri** to bank your loot before your battery hits 0.\n"
+            "• **`/workshop`** — Spend banked scrap to upgrade your **Power Cell**, **Chassis**, **Scanner**, and **Cargo Bay**.\n"
+            "• **`/stats [player]`** — Inspect your module levels, badges, and exact stats, or check another explorer's build.\n"
+            "• **`/leaderboard`** — View today's top scavengers."
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Field Rules",
+        value=(
+            "• **Battery = Life:** If your battery reaches `0`, your unit shuts down and all unbanked scrap from that run is lost.\n"
+            "• **Daily Reset & Titles:** The `/leaderboard` resets every day at midnight, while your wallet, upgrades, and badges stay permanent. "
+            "Holding #1 in Daily Scrap, All-Time Scrap, or Max Distance grants a live server title role."
+        ),
+        inline=False,
+    )
+    embed.set_footer(text="All commands are restricted to this channel.")
+    return embed
+
+
+@bot.tree.command(name="post_guide", description="Post the pinned Black Sand Expedition guide in #puzzle")
+@app_commands.checks.has_permissions(administrator=True)
+async def post_guide(interaction: discord.Interaction):
+    if interaction.channel_id != PUZZLE_CHANNEL_ID:
+        await interaction.response.send_message(
+            f"This command can only be used in <#{PUZZLE_CHANNEL_ID}>.", ephemeral=True
+        )
+        return
+
+    await interaction.channel.send(embed=build_game_guide_embed())
+    await interaction.response.send_message("Game guide posted! Remember to pin it.", ephemeral=True)
+
+
+@bot.tree.command(name="help", description="View the Black Sand Expedition commands and rules")
+async def help_command(interaction: discord.Interaction):
+    if interaction.channel_id != PUZZLE_CHANNEL_ID:
+        await interaction.response.send_message(
+            f"Game commands can only be used in <#{PUZZLE_CHANNEL_ID}>.", ephemeral=True
+        )
+        return
+
+    await interaction.response.send_message(embed=build_game_guide_embed(), ephemeral=True)
+
 
 bot.run(BOT_TOKEN)
