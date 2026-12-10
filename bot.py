@@ -14,13 +14,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
-def get_env_int(key: str, fallback_key: str | None = None) -> int | None:
-    raw = os.getenv(key)
-    if (not raw or not raw.strip()) and fallback_key:
-        raw = os.getenv(fallback_key)
-    if not raw or not raw.strip():
-        return None
-    return int(raw.strip())
+def get_env_int(*keys: str) -> int | None:
+    for key in keys:
+        raw = os.getenv(key)
+        if raw and raw.strip():
+            return int(raw.strip())
+    return None
 
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -31,7 +30,7 @@ PUZZLE_CHANNEL_ID = get_env_int("PUZZLE_CHANNEL_ID")
 # Live #1 title roles (supports renamed keys or legacy keys)
 ROLE_DAILY_APEX = get_env_int("ROLE_DAILY_APEX", "ROLE_DAILY_CHAMP")
 ROLE_ALLTIME_APEX = get_env_int("ROLE_ALLTIME_APEX", "ROLE_ALLTIME_SCRAP")
-ROLE_FASTEST_WPM = get_env_int("ROLE_FASTEST_WPM", "ROLE_DEEPEST_KM")
+ROLE_TOP_DAMAGE = get_env_int("ROLE_TOP_DAMAGE", "ROLE_FASTEST_WPM", "ROLE_DEEPEST_KM")
 
 # Opt-in combat ping role
 THREAT_ALERTS_ROLE_ID = get_env_int("THREAT_ALERTS")
@@ -51,8 +50,8 @@ DATA_FILE = "combat_data.json"
 SPAWN_MIN_SECONDS = 30 * 60  # 30 minutes
 SPAWN_MAX_SECONDS = 90 * 60  # 90 minutes
 REGISTRATION_SECONDS = 20    # Time players have to click Join Fight
-WAVE_TRANSITION_DELAY = 0.6  # Brief breath between early-finished waves
-AFK_DROP_MISSES = 2          # Drop non-responding unit from wave wait after 2 missed waves
+TURN_TRANSITION_DELAY = 0.6  # Brief breath between early-finished prompts
+AFK_DROP_MISSES = 2          # Drop non-responding unit from wait list after 2 missed prompts
 
 ZERO_WIDTH = "\u200b"
 
@@ -78,12 +77,12 @@ class RoleButton(discord.ui.Button):
         if role in interaction.user.roles:
             await interaction.user.remove_roles(role)
             await interaction.response.send_message(
-                f"Removed **{role.name}**.", ephemeral=True
+                f"➖ Removed **{role.name}**.", ephemeral=True
             )
         else:
             await interaction.user.add_roles(role)
             await interaction.response.send_message(
-                f"Added **{role.name}**.", ephemeral=True
+                f"✅ Added **{role.name}**.", ephemeral=True
             )
 
 
@@ -110,10 +109,6 @@ RANKS = [
     (35000, "Tier 9 // Apex Unit"),
 ]
 
-# Top 3 fastest per round receive real XP bonuses + damage multiplier
-ROUND_PLACEMENT_XP = {1: 20, 2: 12, 3: 6}
-ROUND_PLACEMENT_DMG_MULT = {1: 1.30, 2: 1.15, 3: 1.05}
-
 MOB_TIERS = {
     "drone": {
         "name": "ROGUE DRONE",
@@ -124,7 +119,7 @@ MOB_TIERS = {
         "max_rounds": 10,
         "idle_retreat_rounds": 3,
         "consolation_xp": 15,
-        "mvp_xp": 45,
+        "top3_damage_xp": (45, 25, 12),
         "last_hit_xp": 35,
         "color": discord.Color.orange(),
         "words": [
@@ -145,7 +140,7 @@ MOB_TIERS = {
         "max_rounds": 12,
         "idle_retreat_rounds": 3,
         "consolation_xp": 25,
-        "mvp_xp": 75,
+        "top3_damage_xp": (75, 45, 25),
         "last_hit_xp": 55,
         "color": discord.Color.red(),
         "words": [
@@ -167,7 +162,7 @@ MOB_TIERS = {
         "max_rounds": 15,
         "idle_retreat_rounds": 3,
         "consolation_xp": 40,
-        "mvp_xp": 120,
+        "top3_damage_xp": (120, 75, 40),
         "last_hit_xp": 90,
         "color": discord.Color.dark_purple(),
         "words": [
@@ -206,6 +201,17 @@ def make_bar(current: int, maximum: int, length: int = 14) -> str:
     return "[" + ("█" * filled) + ("░" * (length - filled)) + "]"
 
 
+def make_hp_bar(current: int, maximum: int, length: int = 12) -> tuple[str, int]:
+    """Returns a color-coded visual boss life bar and integer HP percentage."""
+    if maximum <= 0 or current <= 0:
+        return "⬛" * length, 0
+    ratio = max(0.0, min(1.0, current / maximum))
+    pct = max(1, round(ratio * 100))
+    filled = max(1, round(ratio * length))
+    fill_block = "🟩" if pct > 50 else ("🟧" if pct > 25 else "🟥")
+    return (fill_block * filled) + ("⬛" * (length - filled)), pct
+
+
 def obfuscate_word(word: str) -> str:
     """Insert zero-width spaces between characters to block copy-paste."""
     return ZERO_WIDTH.join(word)
@@ -239,8 +245,9 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
     p.setdefault("mvps", 0)
     p.setdefault("last_hits", 0)
     p.setdefault("words_typed", 0)
+    p.setdefault("total_damage", 0)
+    p.setdefault("best_hit", 0)
     p.setdefault("top3_hits", 0)
-    p.setdefault("best_wpm", 0)
     p.setdefault("streak", 0)
     p.setdefault("best_streak", 0)
     p.setdefault("last_kill_date", None)
@@ -306,10 +313,10 @@ async def sync_server_titles(guild: discord.Guild):
         if alltime_players else None
     )
 
-    speed_players = [(uid, p) for uid, p in data.items() if p.get("best_wpm", 0) > 0]
-    speed_winner_id = (
-        max(speed_players, key=lambda x: x[1]["best_wpm"])[0]
-        if speed_players else None
+    damage_players = [(uid, p) for uid, p in data.items() if p.get("total_damage", 0) > 0]
+    damage_winner_id = (
+        max(damage_players, key=lambda x: x[1]["total_damage"])[0]
+        if damage_players else None
     )
 
     async def assign_unique_role(role_id: int | None, winner_uid: str | None, badge_key: str):
@@ -341,7 +348,7 @@ async def sync_server_titles(guild: discord.Guild):
 
     await assign_unique_role(ROLE_DAILY_APEX, daily_winner_id, "[DAILY APEX]")
     await assign_unique_role(ROLE_ALLTIME_APEX, alltime_winner_id, "[ALBETRI PRIME]")
-    await assign_unique_role(ROLE_FASTEST_WPM, speed_winner_id, "[OVERCLOCKED]")
+    await assign_unique_role(ROLE_TOP_DAMAGE, damage_winner_id, "[HEAVY HITTER]")
     save_combat_data(data)
 
 
@@ -404,6 +411,7 @@ class MobEncounter:
         self.round_hits: list[dict] = []
         self.round_submitted_ids: set[int] = set()
         self.round_completed_early: bool = False
+        self.last_turn_damage: int = 0
         self.paste_blocked_count: int = 0
 
         # Per-player fight stats: uid -> dict
@@ -455,16 +463,13 @@ class MobEncounter:
             self.consecutive_misses[uid] = 0
 
             elapsed = max(0.25, time.monotonic() - self.round_start_ts)
-            raw_wpm = round((len(self.current_word) / 5.0) / (elapsed / 60.0))
-            capped_wpm = min(raw_wpm, 220)
+            chars_per_min_words = (len(self.current_word) / 5.0) / (elapsed / 60.0)
+            speed_score = min(round(chars_per_min_words), 160)
 
             rank_in_round = len(self.round_hits) + 1
-            dmg_mult = ROUND_PLACEMENT_DMG_MULT.get(rank_in_round, 1.0)
-            bonus_xp = ROUND_PLACEMENT_XP.get(rank_in_round, 0)
 
             # Speed-scaled damage: faster typing -> higher damage
-            base_dmg = 18 + min(capped_wpm, 160) * 0.45
-            damage = max(15, round(base_dmg * dmg_mult))
+            damage = max(15, round(18 + speed_score * 0.55))
 
             self.hp = max(0, self.hp - damage)
 
@@ -474,19 +479,14 @@ class MobEncounter:
                     "name": message.author.display_name,
                     "words": 0,
                     "damage": 0,
-                    "round_bonus_xp": 0,
-                    "top3_hits": 0,
-                    "best_wpm": 0,
+                    "best_hit": 0,
                 },
             )
             pstat["name"] = message.author.display_name
             pstat["words"] += 1
             pstat["damage"] += damage
-            pstat["round_bonus_xp"] += bonus_xp
-            if rank_in_round <= 3:
-                pstat["top3_hits"] += 1
-            if capped_wpm > pstat["best_wpm"]:
-                pstat["best_wpm"] = capped_wpm
+            if damage > pstat["best_hit"]:
+                pstat["best_hit"] = damage
 
             self.round_hits.append(
                 {
@@ -494,9 +494,7 @@ class MobEncounter:
                     "name": message.author.display_name,
                     "rank": rank_in_round,
                     "elapsed": elapsed,
-                    "wpm": capped_wpm,
                     "damage": damage,
-                    "bonus_xp": bonus_xp,
                 }
             )
 
@@ -518,34 +516,47 @@ class MobEncounter:
             names = ", ".join(f"**{n}**" for n in list(self.registered_units.values())[:15])
             if count > 15:
                 names += f" *(+{count - 15} more)*"
-            squad_text = f"**Registered Units ({count}):** {names}"
+            squad_text = f"👥 **Registered Units ({count}):** {names}"
         else:
-            squad_text = "**Registered Units (0):** *Awaiting operators...*"
+            squad_text = "👥 **Registered Units (0):** *Awaiting operators...*"
 
         status_line = (
-            "Registration closed — deploying Wave 01."
+            "⚔️ Registration closed — combat engaged."
             if closed
-            else f"Click **Join Fight** to deploy. Combat starts <t:{end_ts}:R> (`{REGISTRATION_SECONDS}s` window)."
+            else f"⏳ Click **Join Fight** to deploy. Combat starts <t:{end_ts}:R> (`{REGISTRATION_SECONDS}s` window)."
         )
+        hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
 
         embed = discord.Embed(
-            title=f"[THREAT DETECTED] {self.cfg['name']} ({self.cfg['code']})",
+            title=f"🚨 [THREAT DETECTED] {self.cfg['name']} ({self.cfg['code']})",
             description=(
-                f"Hostile signature approaching Albetri perimeter.\n"
+                f"Hostile boss approaching Albetri perimeter.\n"
                 f"{status_line}\n\n"
-                f"Base HP: `{make_bar(self.hp, self.max_hp)}` **{self.hp}/{self.max_hp}**\n"
+                f"**Boss HP**\n"
+                f"{hp_bar} **{self.hp}/{self.max_hp}** `({pct}%)`\n\n"
                 f"{squad_text}"
             ),
             color=self.cfg["color"],
         )
         embed.set_footer(
-            text="Waves advance immediately once all registered units type the directive (or when the timer expires)."
+            text="Next target word appears immediately once all registered units type it (or when the timer expires)."
         )
         return embed
 
     def build_round_embed(self, prev_summary: str | None) -> discord.Embed:
-        hp_bar = make_bar(self.hp, self.max_hp)
-        desc_parts = []
+        hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
+        if pct <= 25:
+            color = discord.Color.red()
+        elif pct <= 50:
+            color = discord.Color.orange()
+        else:
+            color = self.cfg["color"]
+
+        hp_line = f"{hp_bar} **{self.hp}/{self.max_hp} HP** `({pct}%)`"
+        if self.last_turn_damage > 0:
+            hp_line += f" `(-{self.last_turn_damage})`"
+
+        desc_parts = [f"**Boss HP**\n{hp_line}"]
         if prev_summary:
             desc_parts.append(prev_summary)
 
@@ -555,37 +566,33 @@ class MobEncounter:
         )
 
         embed = discord.Embed(
-            title=f"[{self.cfg['code']}] {self.cfg['name']} — WAVE {self.round_num:02d}/{self.cfg['max_rounds']:02d}",
+            title=f"[{self.cfg['code']}] {self.cfg['name']}",
             description="\n\n".join(desc_parts),
-            color=self.cfg["color"],
-        )
-        embed.add_field(
-            name="Target Integrity",
-            value=f"`{hp_bar}` **{self.hp}/{self.max_hp} HP**",
-            inline=False,
+            color=color,
         )
         squad_count = len(self.registered_units)
         embed.set_footer(
             text=(
-                f"Active Squad: {squad_count} • Max window: {self.cfg['round_seconds']}s • "
-                "Advances early once all squad members type"
+                f"Active Squad: {squad_count} • Timer: {self.cfg['round_seconds']}s • "
+                "Next word drops as soon as everyone types"
             )
         )
         return embed
 
     def format_round_summary(self) -> str:
         if not self.round_hits:
-            note = f"`[WAVE {self.round_num:02d}] No valid inputs received.`"
+            note = "`[LOG] No valid hits landed.`"
             if self.paste_blocked_count > 0:
                 note += f"\n`[SECURITY] {self.paste_blocked_count} copy-paste attempt(s) rejected.`"
             return note
 
-        lines = [f"**Wave {self.round_num:02d} Impact Log:**"]
+        total_dmg = sum(h["damage"] for h in self.round_hits)
+        lines = [f"**Last Strike (`-{total_dmg} HP`):**"]
         for hit in self.round_hits[:3]:
             tag = {1: "1ST", 2: "2ND", 3: "3RD"}[hit["rank"]]
             lines.append(
-                f"`[{tag}]` **{hit['name']}** — {hit['damage']} DMG "
-                f"({hit['elapsed']:.2f}s / {hit['wpm']} WPM) `+{hit['bonus_xp']} XP`"
+                f"`[{tag}]` **{hit['name']}** — **{hit['damage']} DMG** "
+                f"({hit['elapsed']:.2f}s)"
             )
         extra = len(self.round_hits) - 3
         if extra > 0:
@@ -684,7 +691,7 @@ class MobEncounter:
                     await self.finish_victory()
                     return
 
-                # Drop AFK units after 2 consecutive missed waves so active players aren't stalled
+                # Drop AFK units after 2 consecutive missed prompts so active players aren't stalled
                 for uid in list(self.registered_units.keys()):
                     if uid not in self.round_submitted_ids:
                         self.consecutive_misses[uid] = self.consecutive_misses.get(uid, 0) + 1
@@ -694,12 +701,13 @@ class MobEncounter:
                         ):
                             self.registered_units.pop(uid, None)
 
+                self.last_turn_damage = sum(h["damage"] for h in self.round_hits)
                 prev_summary = self.format_round_summary()
                 if self.round_hits:
                     self.idle_rounds = 0
                     last_round_had_hits = True
                     if self.round_completed_early:
-                        await asyncio.sleep(WAVE_TRANSITION_DELAY)
+                        await asyncio.sleep(TURN_TRANSITION_DELAY)
                 else:
                     self.idle_rounds += 1
                     last_round_had_hits = False
@@ -707,8 +715,8 @@ class MobEncounter:
                         await self.finish_retreat(status_msg, reason="No operator response.")
                         return
 
-            # Ran out of waves
-            await self.finish_retreat(status_msg, reason="Target escaped past the outer perimeter.")
+            # Boss escaped after hitting max turns
+            await self.finish_retreat(status_msg, reason="Boss escaped past the outer perimeter.")
         finally:
             self.active = False
             self.registration_open = False
@@ -720,11 +728,13 @@ class MobEncounter:
         reason: str,
         clear_view: discord.ui.View | None = None,
     ):
+        hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
         embed = discord.Embed(
-            title=f"[TARGET ESCAPED] {self.cfg['name']}",
+            title=f"💨 [BOSS ESCAPED] {self.cfg['name']}",
             description=(
-                f"{reason}\n"
-                f"Remaining HP: **{self.hp}/{self.max_hp}**.\n"
+                f"{reason}\n\n"
+                f"**Remaining HP**\n"
+                f"{hp_bar} **{self.hp}/{self.max_hp} HP** `({pct}%)`\n\n"
                 "No bounty XP awarded."
             ),
             color=discord.Color.dark_grey(),
@@ -741,16 +751,20 @@ class MobEncounter:
     async def finish_victory(self):
         data = load_combat_data()
 
-        # Determine MVP (most words typed; tiebreak by total damage)
-        max_words = max(p["words"] for p in self.participants.values())
-        mvp_candidates = [
-            (uid, p) for uid, p in self.participants.items() if p["words"] == max_words
-        ]
-        max_mvp_dmg = max(p["damage"] for _, p in mvp_candidates)
-        mvp_ids = {uid for uid, p in mvp_candidates if p["damage"] == max_mvp_dmg}
+        # Rank participants by total damage dealt (tiebreak by hit count)
+        ranked_by_dmg = sorted(
+            self.participants.items(),
+            key=lambda item: (item[1]["damage"], item[1]["words"]),
+            reverse=True,
+        )
+        top3_xp_table = self.cfg["top3_damage_xp"]
+        top3_rank_by_uid: dict[int, int] = {}
+        top3_bonus_by_uid: dict[int, int] = {}
+        for idx, (uid, _) in enumerate(ranked_by_dmg[:3]):
+            top3_rank_by_uid[uid] = idx + 1
+            top3_bonus_by_uid[uid] = top3_xp_table[idx]
 
         consolation_xp = self.cfg["consolation_xp"]
-        mvp_xp = self.cfg["mvp_xp"]
         last_hit_xp = self.cfg["last_hit_xp"]
 
         payout_rows = []
@@ -761,19 +775,18 @@ class MobEncounter:
             old_rank, _, _, _ = get_rank_info(player["xp"])
 
             is_first_today, streak = update_streak_on_kill(player)
-            is_mvp = uid in mvp_ids
+            dmg_rank = top3_rank_by_uid.get(uid)
+            dmg_bonus_xp = top3_bonus_by_uid.get(uid, 0)
             is_finisher = uid == self.last_hitter_id
 
-            raw_xp = consolation_xp + fstat["round_bonus_xp"]
-            if is_mvp:
-                raw_xp += mvp_xp
+            raw_xp = consolation_xp + dmg_bonus_xp
             if is_finisher:
                 raw_xp += last_hit_xp
 
             # Streak multiplier: +5% per day up to +25% (starts at day 2)
             streak_bonus_pct = min(25, max(0, (streak - 1) * 5))
-            first_kill_pct = 50 if is_first_today else 0
-            total_mult = 1.0 + (streak_bonus_pct + first_kill_pct) / 100.0
+            first_hit_pct = 50 if is_first_today else 0
+            total_mult = 1.0 + (streak_bonus_pct + first_hit_pct) / 100.0
             final_xp = round(raw_xp * total_mult)
 
             player["xp"] += final_xp
@@ -781,10 +794,12 @@ class MobEncounter:
             player["kills"] += 1
             player["daily_kills"] += 1
             player["words_typed"] += fstat["words"]
-            player["top3_hits"] += fstat["top3_hits"]
-            player["best_wpm"] = max(player["best_wpm"], fstat["best_wpm"])
-            if is_mvp:
+            player["total_damage"] += fstat["damage"]
+            player["best_hit"] = max(player["best_hit"], fstat["best_hit"])
+            if dmg_rank == 1:
                 player["mvps"] += 1
+            if dmg_rank is not None:
+                player["top3_hits"] += 1
             if is_finisher:
                 player["last_hits"] += 1
 
@@ -793,12 +808,12 @@ class MobEncounter:
                 rank_ups.append(f"**{fstat['name']}** promoted to `{new_rank}`")
 
             tags = []
-            if is_mvp:
-                tags.append("MVP")
+            if dmg_rank is not None:
+                tags.append(f"#{dmg_rank} DMG")
             if is_finisher:
                 tags.append("LAST HIT")
             if is_first_today:
-                tags.append("1ST KILL +50%")
+                tags.append("1ST HIT +50%")
             if streak_bonus_pct > 0:
                 tags.append(f"STREAK {streak}D +{streak_bonus_pct}%")
 
@@ -808,7 +823,7 @@ class MobEncounter:
                     "xp": final_xp,
                     "words": fstat["words"],
                     "damage": fstat["damage"],
-                    "best_wpm": fstat["best_wpm"],
+                    "best_hit": fstat["best_hit"],
                     "tags": tags,
                 }
             )
@@ -818,9 +833,15 @@ class MobEncounter:
         if self.channel.guild:
             await sync_server_titles(self.channel.guild)
 
-        payout_rows.sort(key=lambda r: (r["xp"], r["damage"]), reverse=True)
+        payout_rows.sort(key=lambda r: (r["damage"], r["xp"]), reverse=True)
 
-        mvp_names = ", ".join(self.participants[u]["name"] for u in mvp_ids)
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        top3_parts = [
+            f"{medals[idx]} {p['name']} (`{p['damage']} DMG` • `+{top3_xp_table[idx - 1]} XP`)"
+            for idx, (_, p) in enumerate(ranked_by_dmg[:3], start=1)
+        ]
+        top_damage_text = " • ".join(top3_parts)
+
         finisher_name = (
             self.participants[self.last_hitter_id]["name"]
             if self.last_hitter_id in self.participants
@@ -828,35 +849,38 @@ class MobEncounter:
         )
 
         lines = []
-        for row in payout_rows[:10]:
+        for idx, row in enumerate(payout_rows[:10], start=1):
+            prefix = medals.get(idx, "•")
             tag_str = f" `[{ ' | '.join(row['tags']) }]`" if row["tags"] else ""
             lines.append(
-                f"• **{row['name']}** — **+{row['xp']} XP** "
-                f"({row['words']}w / {row['damage']} DMG / peak {row['best_wpm']} WPM){tag_str}"
+                f"{prefix} **{row['name']}** — **+{row['xp']} XP** "
+                f"(**{row['damage']} DMG** • {row['words']} hit(s) • best {row['best_hit']} DMG){tag_str}"
             )
         if len(payout_rows) > 10:
-            lines.append(f"*...and {len(payout_rows) - 10} more unit(s) received participation XP.*")
+            lines.append(f"*...and {len(payout_rows) - 10} more player(s) received participation XP.*")
 
+        empty_bar, _ = make_hp_bar(0, self.max_hp)
         embed = discord.Embed(
-            title=f"[TARGET NEUTRALIZED] {self.cfg['name']}",
+            title=f"💀 [BOSS DEFEATED] {self.cfg['name']}",
             description=(
-                f"Defeated in **{self.round_num}** wave(s).\n\n"
-                f"**Most Words (MVP):** {mvp_names} (`+{mvp_xp} XP`)\n"
-                f"**Last Hit (Finisher):** {finisher_name} (`+{last_hit_xp} XP`)\n"
-                f"**Participation Base:** `+{consolation_xp} XP` (+ Top-3 wave bonuses)"
+                f"**Boss HP**\n"
+                f"{empty_bar} **0/{self.max_hp} HP** `(0%)`\n\n"
+                f"🏆 **Most Damage:** {top_damage_text}\n"
+                f"⚡ **Last Hit:** {finisher_name} (`+{last_hit_xp} XP`)\n"
+                f"🎁 **Participation Base:** `+{consolation_xp} XP`"
             ),
             color=discord.Color.green(),
         )
-        embed.add_field(name="Combat Payouts", value="\n".join(lines), inline=False)
+        embed.add_field(name="📊 Combat Payouts", value="\n".join(lines), inline=False)
 
         if rank_ups:
             embed.add_field(
-                name="Clearance Promotions",
+                name="⬆️ Rank Promotions",
                 value="\n".join(rank_ups),
                 inline=False,
             )
 
-        embed.set_footer(text="Use /leaderboard and /stats to inspect rankings and clearance progress.")
+        embed.set_footer(text="Use /leaderboard and /stats to check rankings and progress.")
         await self.channel.send(embed=embed)
 
 
@@ -956,11 +980,11 @@ async def on_member_join(member: discord.Member):
         return
 
     embed = discord.Embed(
-        title=f"Welcome to {member.guild.name}",
+        title=f"👋 Welcome to {member.guild.name}",
         description=(
             f"Hey {member.mention}, glad you made it.\n\n"
-            "• Check out the rules channel to get oriented.\n"
-            "• Grab your ping roles so you don't miss devlogs, playtests, or threat alerts."
+            "📜 Check out the rules channel to get oriented.\n"
+            "🔔 Grab your ping roles so you don't miss devlogs, playtests, or threat alerts."
         ),
         color=discord.Color.blurple(),
     )
@@ -984,22 +1008,22 @@ async def post_rules(interaction: discord.Interaction):
         return
 
     embed = discord.Embed(
-        title="Server Rules",
+        title="📜 Server Rules",
         description="Welcome to the community. Follow these to keep things fun for everyone:",
         color=discord.Color.gold(),
     )
     embed.add_field(
-        name="1. Be Respectful",
+        name="1. 🤝 Be Respectful",
         value="No harassment, hate speech, or personal attacks.",
         inline=False,
     )
     embed.add_field(
-        name="2. Keep Channels On-Topic",
+        name="2. 📌 Keep Channels On-Topic",
         value="Post bug reports and suggestions in their dedicated channels.",
         inline=False,
     )
     embed.add_field(
-        name="3. No Spam or Self-Promo",
+        name="3. 🚫 No Spam or Self-Promo",
         value="Don't drop unsolicited links or Discord invites.",
         inline=False,
     )
@@ -1023,7 +1047,7 @@ async def post_roles(interaction: discord.Interaction):
         return
 
     embed = discord.Embed(
-        title="Choose Your Roles",
+        title="🔔 Choose Your Roles",
         description="Click a button below to toggle your notification roles.",
         color=discord.Color.teal(),
     )
@@ -1039,7 +1063,7 @@ async def post_roles(interaction: discord.Interaction):
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(
     tier="Mob tier to spawn (leave empty for random)",
-    skip_countdown="Skip the 20s Join Fight registration window and start Wave 01 solo immediately",
+    skip_countdown="Skip the 20s Join Fight registration window and start combat solo immediately",
 )
 @app_commands.choices(
     tier=[
@@ -1073,17 +1097,17 @@ async def spawn_mob(
 
     mob_name = MOB_TIERS[info]["name"]
     await interaction.response.send_message(
-        f"Spawn initiated: **{mob_name}** (`{info}`).", ephemeral=True
+        f"🚨 Spawn initiated: **{mob_name}** (`{info}`).", ephemeral=True
     )
 
 
-@bot.tree.command(name="leaderboard", description="View top Albetri operators by XP or speed")
+@bot.tree.command(name="leaderboard", description="View top Albetri operators by XP or total damage")
 @app_commands.describe(scope="Choose which ranking to view")
 @app_commands.choices(
     scope=[
         app_commands.Choice(name="All-Time XP", value="alltime"),
         app_commands.Choice(name="Daily XP", value="daily"),
-        app_commands.Choice(name="Fastest WPM", value="wpm"),
+        app_commands.Choice(name="Most Damage", value="damage"),
     ]
 )
 async def leaderboard(
@@ -1111,27 +1135,27 @@ async def leaderboard(
             )
             return
         ranked = sorted(entries, key=lambda x: x["daily_xp"], reverse=True)[:10]
-        title = f"CASI Daily Leaderboard ({today})"
+        title = f"📅 CASI Daily Leaderboard ({today})"
         lines = [
-            f"`#{i:02d}` **{e['name']}** — **{e['daily_xp']} XP** "
+            f"{ {1: '🥇', 2: '🥈', 3: '🥉'}.get(i, f'`#{i:02d}`') } **{e['name']}** — **{e['daily_xp']} XP** "
             f"*(Kills today: {e.get('daily_kills', 0)})*"
             for i, e in enumerate(ranked, start=1)
         ]
         footer = "Daily XP resets every day at midnight."
 
-    elif mode == "wpm":
-        entries = [e for e in data.values() if e.get("best_wpm", 0) > 0]
+    elif mode == "damage":
+        entries = [e for e in data.values() if e.get("total_damage", 0) > 0]
         if not entries:
-            await interaction.response.send_message("No speed records logged yet.")
+            await interaction.response.send_message("No damage records logged yet.")
             return
-        ranked = sorted(entries, key=lambda x: x["best_wpm"], reverse=True)[:10]
-        title = "CASI Peak Speed Leaderboard (WPM)"
+        ranked = sorted(entries, key=lambda x: x["total_damage"], reverse=True)[:10]
+        title = "💥 CASI Most Damage Leaderboard"
         lines = [
-            f"`#{i:02d}` **{e['name']}** — **{e['best_wpm']} WPM** "
-            f"*(Words: {e.get('words_typed', 0)} • Top-3 hits: {e.get('top3_hits', 0)})*"
+            f"{ {1: '🥇', 2: '🥈', 3: '🥉'}.get(i, f'`#{i:02d}`') } **{e['name']}** — **{e['total_damage']:,} DMG** "
+            f"*(Kills: {e.get('kills', 0)} • Best Hit: {e.get('best_hit', 0)} DMG)*"
             for i, e in enumerate(ranked, start=1)
         ]
-        footer = "Fastest verified single-directive typing speed."
+        footer = "Total damage applied across all boss fights."
 
     else:
         entries = [e for e in data.values() if e.get("xp", 0) > 0]
@@ -1139,14 +1163,15 @@ async def leaderboard(
             await interaction.response.send_message("No combat records logged yet.")
             return
         ranked = sorted(entries, key=lambda x: x["xp"], reverse=True)[:10]
-        title = "CASI All-Time XP Leaderboard"
+        title = "🏆 CASI All-Time XP Leaderboard"
         lines = []
         for i, e in enumerate(ranked, start=1):
             rank_title, _, _, _ = get_rank_info(e["xp"])
             short_rank = rank_title.split("//")[-1].strip()
+            prefix = {1: "🥇", 2: "🥈", 3: "🥉"}.get(i, f"`#{i:02d}`")
             lines.append(
-                f"`#{i:02d}` **{e['name']}** — **{e['xp']:,} XP** "
-                f"`[{short_rank}]` *(Kills: {e.get('kills', 0)} • MVPs: {e.get('mvps', 0)})*"
+                f"{prefix} **{e['name']}** — **{e['xp']:,} XP** "
+                f"`[{short_rank}]` *(Kills: {e.get('kills', 0)} • Top DMG: {e.get('mvps', 0)})*"
             )
         footer = "Earn XP by intercepting threats in this channel."
 
@@ -1195,43 +1220,43 @@ async def stats(interaction: discord.Interaction, player: discord.Member | None 
     streak_pct = min(25, max(0, (cur_streak - 1) * 5))
 
     embed = discord.Embed(
-        title=f"Operator Diagnostics — {target.display_name}",
+        title=f"🤖 Operator Diagnostics — {target.display_name}",
         description=f"**Clearance:** `{rank_title}`\n{rank_progress}",
         color=discord.Color.blurple(),
     )
     embed.set_thumbnail(url=target.display_avatar.url)
 
     embed.add_field(
-        name="Experience & Streak",
+        name="✨ Experience & Streak",
         value=(
             f"**All-Time XP:** {xp:,}\n"
             f"**Today:** {daily_xp:,} XP *(Kills: {daily_kills})*\n"
-            f"**Daily Streak:** {cur_streak} day(s) *(Best: {p.get('best_streak', 0)}d • Bonus: +{streak_pct}%)*"
+            f"🔥 **Daily Streak:** {cur_streak} day(s) *(Best: {p.get('best_streak', 0)}d • Bonus: +{streak_pct}%)*"
         ),
         inline=False,
     )
     embed.add_field(
-        name="Combat Metrics",
+        name="⚔️ Combat Metrics",
         value=(
-            f"**Threats Neutralized:** {p.get('kills', 0)}\n"
-            f"**Words Typed:** {p.get('words_typed', 0)}\n"
-            f"**Top-3 Wave Hits:** {p.get('top3_hits', 0)}"
+            f"**Bosses Defeated:** {p.get('kills', 0)}\n"
+            f"**Total Damage:** {p.get('total_damage', 0):,} DMG\n"
+            f"**Strongest Hit:** {p.get('best_hit', 0)} DMG"
         ),
         inline=True,
     )
     embed.add_field(
-        name="Honors & Speed",
+        name="🏆 Honors",
         value=(
-            f"**Most Words (MVP):** {p.get('mvps', 0)}\n"
-            f"**Last Hits:** {p.get('last_hits', 0)}\n"
-            f"**Peak Speed:** {p.get('best_wpm', 0)} WPM"
+            f"**Top Damage (#1):** {p.get('mvps', 0)}\n"
+            f"**Top-3 Damage:** {p.get('top3_hits', 0)}\n"
+            f"**Last Hits:** {p.get('last_hits', 0)}"
         ),
         inline=True,
     )
 
     badges = p.get("badges", [])
     badge_text = " ".join(f"`{b}`" for b in badges) if badges else "*None earned yet*"
-    embed.add_field(name="Earned Titles", value=badge_text, inline=False)
+    embed.add_field(name="🎖️ Earned Titles", value=badge_text, inline=False)
 
     await interaction.response.send_message(embed=embed)
 
@@ -1241,44 +1266,44 @@ async def stats(interaction: discord.Interaction, player: discord.Member | None 
 # ==========================================
 def build_game_guide_embed() -> discord.Embed:
     embed = discord.Embed(
-        title="CASI Field Manual — Threat Interception",
+        title="How to Play — Boss Typing Game",
         description=(
-            "Hostile desert units breach Albetri's perimeter at random intervals (30–90 min). "
-            "Work together to neutralize them before they escape — and race for bonus XP."
+            "A boss spawns randomly in this channel every **30–90 minutes**. "
+            "Work together to drop its HP bar to `0` by typing the shown words — and race for bonus XP."
         ),
         color=discord.Color.blurple(),
     )
     embed.add_field(
-        name="How Combat Works",
+        name="How a Fight Works",
         value=(
-            f"• **20s Registration:** When a threat spawns, click **Join Fight** within {REGISTRATION_SECONDS}s to lock into the squad (threat HP scales with squad size).\n"
-            "• **Dynamic Waves:** Each wave shows one **Target Directive**. The next wave starts immediately once all registered operators type it (or when the max timer expires) — solo players flow continuously.\n"
-            "• **Speed = Damage:** Faster typing (WPM) deals more damage to the threat's HP.\n"
-            "• **Top 3 Bonus:** The **3 fastest** valid inputs each wave earn bonus XP (`+20 / +12 / +6 XP`) and extra damage.\n"
-            "• **Anti-Copy-Paste:** Manual typing is required; copied prompts are automatically rejected."
+            f"1. **Join the Fight ({REGISTRATION_SECONDS}s):** Click **Join Fight** before the countdown ends (boss HP scales with squad size).\n"
+            "2. **Type the Word:** Type the displayed word or phrase in chat to damage the boss and drain its life bar.\n"
+            "3. **Type Faster, Deal More Damage:** The faster you type, the more damage you deal.\n"
+            "4. **Instant Next Word:** A new word appears right away once every registered player has typed it (or when the timer runs out) — solo players flow continuously.\n"
+            "5. **No Copy-Paste:** Copy-pasted words are automatically rejected."
         ),
         inline=False,
     )
     embed.add_field(
-        name="Victory Rewards & Progression",
+        name="Rewards & XP",
         value=(
-            "• **Participation XP:** Every operator who lands at least 1 valid word receives base XP on defeat.\n"
-            "• **Most Words (MVP) & Last Hit:** Extra XP payouts for typing the most words and dealing the killing blow.\n"
-            "• **Daily Hooks:** Your first kill each day grants `+50% XP`, and consecutive daily kills build up to a `+25%` streak bonus.\n"
-            "• **Ranks & Live Titles:** Climb Clearance Tiers and claim live Discord roles for **Daily XP #1**, **All-Time XP #1**, and **Fastest WPM**."
+            "• **Participation XP:** Everyone who lands at least 1 valid word gets base XP when the boss is defeated.\n"
+            "• **Top Damage & Last Hit:** Bonus XP for the 3 players dealing the most damage and for the one landing the killing blow.\n"
+            "• **Daily Bonuses:** **+50% XP** on your first hit each day, plus up to **+25% XP** for playing on consecutive days.\n"
+            "• **Ranks & Live Roles:** Earn XP to rank up and compete for live roles (**Daily XP #1**, **All-Time XP #1**, **Most Damage #1**)."
         ),
         inline=False,
     )
     embed.add_field(
-        name="Available Commands",
+        name="Commands",
         value=(
-            "• **`/leaderboard [scope]`** — View All-Time XP, Daily XP, or Fastest WPM rankings.\n"
-            "• **`/stats [player]`** — Inspect XP, Clearance Tier, streak, and combat records.\n"
-            "• **`/help`** — View this manual."
+            "• **`/leaderboard [scope]`** — View All-Time XP, Daily XP, or Most Damage rankings.\n"
+            "• **`/stats [player]`** — Check XP, rank, daily streak, and personal records.\n"
+            "• **`/help`** — Show this guide."
         ),
         inline=False,
     )
-    embed.set_footer(text="Opt into Threat Alerts in the rules channel to be pinged when a threat spawns.")
+    embed.set_footer(text="Want a ping when a boss spawns? Grab the Threat Alerts role in the rules channel.")
     return embed
 
 
@@ -1314,6 +1339,6 @@ async def clear(interaction: discord.Interaction, amount: app_commands.Range[int
     await interaction.response.defer(ephemeral=True)
     # Skips pinned messages (like your field manual) and ignores messages >14 days old
     deleted = await interaction.channel.purge(limit=amount, check=lambda m: not m.pinned, bulk=True)
-    await interaction.followup.send(f"Cleared **{len(deleted)}** messages (pinned messages kept).", ephemeral=True)
+    await interaction.followup.send(f"🧹 Cleared **{len(deleted)}** messages (pinned messages kept).", ephemeral=True)
 
 bot.run(BOT_TOKEN)

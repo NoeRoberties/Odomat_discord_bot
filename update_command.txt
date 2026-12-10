@@ -1,1 +1,13 @@
 scp -i ssh-CASI-key.key bot.py dive_data.json ubuntu@129.151.241.54:~/casi-bot/ 
+ssh -i ssh-CASI-key.key ubuntu@129.151.241.54
+
+having different rythm for each player, so you can type more word than an other player and deal more damaged based on number of word
+most damage instead of "wpm"
+
+entre 5-15 min plutot et donc moins d'xp gain
+
+les bonus de top 3 les attribué a la fin du combat plutot que a chaque attaque
+
+reduce 14s to 10s
+
+Do you think this is possible to have every player playing at a different rythm. The idea is to avoid waiting for everyone on a word. Once you finished your word, CASI gives you another but only for you. So it permits to type more words than an other palyer if you're good
