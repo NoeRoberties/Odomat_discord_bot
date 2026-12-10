@@ -1,36 +1,60 @@
+import asyncio
+import datetime
+from datetime import date, timedelta
+import json
+import os
+import random
+import time
+
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
-import json
-import random
-import time
-import datetime
-from datetime import date
-import os
 from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def get_env_int(key: str, fallback_key: str | None = None) -> int | None:
+    raw = os.getenv(key)
+    if (not raw or not raw.strip()) and fallback_key:
+        raw = os.getenv(fallback_key)
+    if not raw or not raw.strip():
+        return None
+    return int(raw.strip())
+
+
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-WELCOME_CHANNEL_ID = int(os.getenv("WELCOME_CHANNEL_ID"))
-RULES_CHANNEL_ID = int(os.getenv("RULES_CHANNEL_ID"))
-PUZZLE_CHANNEL_ID = int(os.getenv("PUZZLE_CHANNEL_ID"))
+WELCOME_CHANNEL_ID = get_env_int("WELCOME_CHANNEL_ID")
+RULES_CHANNEL_ID = get_env_int("RULES_CHANNEL_ID")
+PUZZLE_CHANNEL_ID = get_env_int("PUZZLE_CHANNEL_ID")
 
-ROLE_DAILY_CHAMP = int(os.getenv("ROLE_DAILY_CHAMP"))
-ROLE_ALLTIME_SCRAP = int(os.getenv("ROLE_ALLTIME_SCRAP"))
-ROLE_DEEPEST_KM = int(os.getenv("ROLE_DEEPEST_KM"))
+# Live #1 title roles (supports renamed keys or legacy keys)
+ROLE_DAILY_APEX = get_env_int("ROLE_DAILY_APEX", "ROLE_DAILY_CHAMP")
+ROLE_ALLTIME_APEX = get_env_int("ROLE_ALLTIME_APEX", "ROLE_ALLTIME_SCRAP")
+ROLE_FASTEST_WPM = get_env_int("ROLE_FASTEST_WPM", "ROLE_DEEPEST_KM")
 
-SELF_ROLES = {
-    "Official News": (int(os.getenv("OFFICIAL_NEWS")), discord.ButtonStyle.primary),
-    "Patch Notes": (int(os.getenv("PATCH_NOTES")), discord.ButtonStyle.success),
-    "Polls": (int(os.getenv("POLLS")), discord.ButtonStyle.secondary),
-    "Playtest Alerts": (int(os.getenv("PLAYTEST_ALERTS")), discord.ButtonStyle.danger),
-}
+# Opt-in combat ping role
+THREAT_ALERTS_ROLE_ID = get_env_int("THREAT_ALERTS")
 
-DATA_FILE = "dive_data.json"
-COOLDOWN_SECONDS = 3600  # 1 hour
-# Set to False once you finish testing so players only get 1 expedition per hour
-TEST_MODE = True
+SELF_ROLES: dict[str, tuple[int, discord.ButtonStyle]] = {}
+for _label, _env_key, _style in [
+    ("Official News", "OFFICIAL_NEWS", discord.ButtonStyle.primary),
+    ("Patch Notes", "PATCH_NOTES", discord.ButtonStyle.success),
+    ("Playtest Alerts", "PLAYTEST_ALERTS", discord.ButtonStyle.danger),
+    ("Threat Alerts", "THREAT_ALERTS", discord.ButtonStyle.secondary),
+]:
+    _role_id = get_env_int(_env_key)
+    if _role_id:
+        SELF_ROLES[_label] = (_role_id, _style)
+
+DATA_FILE = "combat_data.json"
+SPAWN_MIN_SECONDS = 30 * 60  # 30 minutes
+SPAWN_MAX_SECONDS = 90 * 60  # 90 minutes
+REGISTRATION_SECONDS = 20    # Time players have to click Join Fight
+WAVE_TRANSITION_DELAY = 0.6  # Brief breath between early-finished waves
+AFK_DROP_MISSES = 2          # Drop non-responding unit from wave wait after 2 missed waves
+
+ZERO_WIDTH = "\u200b"
 
 
 # ==========================================
@@ -71,25 +95,853 @@ class RoleView(discord.ui.View):
 
 
 # ==========================================
+# COMBAT CONFIG, RANKS & WORD BANKS
+# ==========================================
+RANKS = [
+    (0, "Tier 0 // Ejected Unit"),
+    (250, "Tier 1 // Scrapper"),
+    (750, "Tier 2 // Scout"),
+    (1500, "Tier 3 // Pathfinder"),
+    (3000, "Tier 4 // Interceptor"),
+    (5500, "Tier 5 // Enforcer"),
+    (9000, "Tier 6 // Vanguard"),
+    (14000, "Tier 7 // Sentinel"),
+    (22000, "Tier 8 // Warden"),
+    (35000, "Tier 9 // Apex Unit"),
+]
+
+# Top 3 fastest per round receive real XP bonuses + damage multiplier
+ROUND_PLACEMENT_XP = {1: 20, 2: 12, 3: 6}
+ROUND_PLACEMENT_DMG_MULT = {1: 1.30, 2: 1.15, 3: 1.05}
+
+MOB_TIERS = {
+    "drone": {
+        "name": "ROGUE DRONE",
+        "code": "CLASS-I",
+        "weight": 55,
+        "hp": 220,
+        "round_seconds": 12,
+        "max_rounds": 10,
+        "idle_retreat_rounds": 3,
+        "consolation_xp": 15,
+        "mvp_xp": 45,
+        "last_hit_xp": 35,
+        "color": discord.Color.orange(),
+        "words": [
+            "albetri", "sand", "core", "drone", "pulse", "scrap", "vault",
+            "nexus", "shard", "spark", "relay", "orbit", "flint", "prism",
+            "surge", "breach", "signal", "module", "vector", "cipher",
+            "sector", "matrix", "beacon", "static", "circuit", "turbine",
+            "salvage", "thermal", "chassis", "scanner", "battery", "conduit",
+            "reactor", "antenna", "plating", "dust", "mirage", "quartz",
+        ],
+    },
+    "stalker": {
+        "name": "DUNE STALKER",
+        "code": "CLASS-II",
+        "weight": 33,
+        "hp": 380,
+        "round_seconds": 14,
+        "max_rounds": 12,
+        "idle_retreat_rounds": 3,
+        "consolation_xp": 25,
+        "mvp_xp": 75,
+        "last_hit_xp": 55,
+        "color": discord.Color.red(),
+        "words": [
+            "black sand", "override", "purge core", "sandstorm", "automaton",
+            "overload", "firewall", "outer wall", "data vault", "power cell",
+            "memory core", "alloy hull", "dune walker", "laser grid",
+            "heat sink", "dust cloud", "static field", "signal jam",
+            "pulse cannon", "iron spire", "sand viper", "core breach",
+            "lockdown", "recalibrate", "subroutine", "telemetry",
+            "disruptor", "blackout", "sand drift", "servo lock",
+        ],
+    },
+    "siege": {
+        "name": "CORRUPTED SIEGE CORE",
+        "code": "CLASS-III // BOSS",
+        "weight": 12,
+        "hp": 600,
+        "round_seconds": 16,
+        "max_rounds": 15,
+        "idle_retreat_rounds": 3,
+        "consolation_xp": 40,
+        "mvp_xp": 120,
+        "last_hit_xp": 90,
+        "color": discord.Color.dark_purple(),
+        "words": [
+            "terminate protocol", "breach outer wall", "critical overload",
+            "albetri mainframe", "black sand anomaly", "emergency shutdown",
+            "bypass firewall", "extract memory core", "kinetic discharge",
+            "orbital relay link", "stabilize reactor", "corrupted directive",
+            "override security", "seismic shockwave", "purge rogue signal",
+            "reroute power grid", "containment failure", "neural desync",
+            "deploy countermeasures", "thermal cascade",
+        ],
+    },
+}
+
+
+def get_rank_info(xp: int) -> tuple[str, int | None, str | None, int]:
+    """Returns (current_rank_title, next_threshold, next_rank_title, current_threshold)."""
+    current_thresh, current_title = RANKS[0]
+    for idx, (thresh, title) in enumerate(RANKS):
+        if xp >= thresh:
+            current_thresh, current_title = thresh, title
+            if idx + 1 < len(RANKS):
+                next_thresh, next_title = RANKS[idx + 1]
+            else:
+                next_thresh, next_title = None, None
+        else:
+            break
+    return current_title, next_thresh, next_title, current_thresh
+
+
+def make_bar(current: int, maximum: int, length: int = 14) -> str:
+    if maximum <= 0:
+        return "[" + "░" * length + "]"
+    ratio = max(0.0, min(1.0, current / maximum))
+    filled = round(ratio * length)
+    return "[" + ("█" * filled) + ("░" * (length - filled)) + "]"
+
+
+def obfuscate_word(word: str) -> str:
+    """Insert zero-width spaces between characters to block copy-paste."""
+    return ZERO_WIDTH.join(word)
+
+
+# ==========================================
+# PERSISTENCE & LEADERBOARD TITLES
+# ==========================================
+def load_combat_data() -> dict:
+    try:
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
+def save_combat_data(data: dict):
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+
+
+def get_player(data: dict, user_id: int, display_name: str) -> dict:
+    uid = str(user_id)
+    if uid not in data:
+        data[uid] = {}
+
+    p = data[uid]
+    p["name"] = display_name
+    p.setdefault("xp", 0)
+    p.setdefault("kills", 0)
+    p.setdefault("mvps", 0)
+    p.setdefault("last_hits", 0)
+    p.setdefault("words_typed", 0)
+    p.setdefault("top3_hits", 0)
+    p.setdefault("best_wpm", 0)
+    p.setdefault("streak", 0)
+    p.setdefault("best_streak", 0)
+    p.setdefault("last_kill_date", None)
+    p.setdefault("badges", [])
+
+    today = str(date.today())
+    if p.get("daily_date") != today:
+        p["daily_date"] = today
+        p["daily_xp"] = 0
+        p["daily_kills"] = 0
+
+    return p
+
+
+def update_streak_on_kill(player: dict) -> tuple[bool, int]:
+    """Updates daily streak on mob kill. Returns (is_first_kill_today, current_streak)."""
+    today = date.today()
+    today_str = str(today)
+    yesterday_str = str(today - timedelta(days=1))
+
+    last_date = player.get("last_kill_date")
+    if last_date == today_str:
+        return False, player.get("streak", 1)
+
+    if last_date == yesterday_str:
+        player["streak"] = player.get("streak", 0) + 1
+    else:
+        player["streak"] = 1
+
+    player["best_streak"] = max(player.get("best_streak", 0), player["streak"])
+    player["last_kill_date"] = today_str
+    return True, player["streak"]
+
+
+def effective_streak(player: dict) -> int:
+    """Returns active streak (0 if missed yesterday and today)."""
+    today = date.today()
+    last_date = player.get("last_kill_date")
+    if last_date in (str(today), str(today - timedelta(days=1))):
+        return player.get("streak", 0)
+    return 0
+
+
+async def sync_server_titles(guild: discord.Guild):
+    data = load_combat_data()
+    if not data:
+        return
+
+    today = str(date.today())
+
+    todays_players = [
+        (uid, p) for uid, p in data.items()
+        if p.get("daily_date") == today and p.get("daily_xp", 0) > 0
+    ]
+    daily_winner_id = (
+        max(todays_players, key=lambda x: x[1]["daily_xp"])[0]
+        if todays_players else None
+    )
+
+    alltime_players = [(uid, p) for uid, p in data.items() if p.get("xp", 0) > 0]
+    alltime_winner_id = (
+        max(alltime_players, key=lambda x: x[1]["xp"])[0]
+        if alltime_players else None
+    )
+
+    speed_players = [(uid, p) for uid, p in data.items() if p.get("best_wpm", 0) > 0]
+    speed_winner_id = (
+        max(speed_players, key=lambda x: x[1]["best_wpm"])[0]
+        if speed_players else None
+    )
+
+    async def assign_unique_role(role_id: int | None, winner_uid: str | None, badge_key: str):
+        if not role_id:
+            return
+        role = guild.get_role(role_id)
+        if not role:
+            return
+        winner_int = int(winner_uid) if winner_uid else None
+
+        for member in role.members:
+            if member.id != winner_int:
+                try:
+                    await member.remove_roles(role, reason="CASI title transferred")
+                except discord.Forbidden:
+                    pass
+
+        if winner_int:
+            member = guild.get_member(winner_int)
+            if member and role not in member.roles:
+                try:
+                    await member.add_roles(role, reason="CASI record achieved")
+                except discord.Forbidden:
+                    pass
+            if winner_uid in data:
+                badges = data[winner_uid].setdefault("badges", [])
+                if badge_key not in badges:
+                    badges.append(badge_key)
+
+    await assign_unique_role(ROLE_DAILY_APEX, daily_winner_id, "[DAILY APEX]")
+    await assign_unique_role(ROLE_ALLTIME_APEX, alltime_winner_id, "[ALBETRI PRIME]")
+    await assign_unique_role(ROLE_FASTEST_WPM, speed_winner_id, "[OVERCLOCKED]")
+    save_combat_data(data)
+
+
+# ==========================================
+# MOB ENCOUNTER ENGINE
+# ==========================================
+class RegistrationView(discord.ui.View):
+    def __init__(self, encounter: "MobEncounter", end_ts: int):
+        super().__init__(timeout=REGISTRATION_SECONDS + 5)
+        self.encounter = encounter
+        self.end_ts = end_ts
+
+    def disable_all(self):
+        for item in self.children:
+            item.disabled = True
+
+    @discord.ui.button(label="Join Fight", style=discord.ButtonStyle.success)
+    async def join_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.encounter.registration_open:
+            await interaction.response.send_message(
+                "Registration window has closed.", ephemeral=True
+            )
+            return
+
+        uid = interaction.user.id
+        if uid in self.encounter.registered_units:
+            await interaction.response.send_message(
+                "You are already locked in for this interception.", ephemeral=True
+            )
+            return
+
+        self.encounter.registered_units[uid] = interaction.user.display_name
+        await interaction.response.edit_message(
+            embed=self.encounter.build_registration_embed(self.end_ts),
+            view=self,
+        )
+
+
+class MobEncounter:
+    def __init__(self, channel: discord.TextChannel, tier_key: str):
+        self.channel = channel
+        self.tier_key = tier_key
+        self.cfg = MOB_TIERS[tier_key]
+
+        self.max_hp: int = self.cfg["hp"]
+        self.hp: int = self.max_hp
+        self.round_num: int = 0
+        self.idle_rounds: int = 0
+        self.active: bool = True
+        self.registration_open: bool = False
+        self.accepting_input: bool = False
+
+        # Registered active squad: uid -> display_name
+        self.registered_units: dict[int, str] = {}
+        self.consecutive_misses: dict[int, int] = {}
+
+        self.current_word: str = ""
+        self.used_words: set[str] = set()
+        self.round_start_ts: float = 0.0
+        self.round_hits: list[dict] = []
+        self.round_submitted_ids: set[int] = set()
+        self.round_completed_early: bool = False
+        self.paste_blocked_count: int = 0
+
+        # Per-player fight stats: uid -> dict
+        self.participants: dict[int, dict] = {}
+        self.last_hitter_id: int | None = None
+        self.round_done_event = asyncio.Event()
+        self.input_lock = asyncio.Lock()
+
+    def apply_squad_scaling(self):
+        squad_size = max(1, len(self.registered_units))
+        if squad_size > 1:
+            self.max_hp = round(self.cfg["hp"] * (1.0 + 0.45 * (squad_size - 1)))
+            self.hp = self.max_hp
+
+    def pick_word(self) -> str:
+        pool = [w for w in self.cfg["words"] if w not in self.used_words]
+        if not pool:
+            self.used_words.clear()
+            pool = list(self.cfg["words"])
+        choice = random.choice(pool)
+        self.used_words.add(choice)
+        return choice
+
+    async def handle_message(self, message: discord.Message):
+        if not self.active or not self.accepting_input:
+            return
+        if message.author.bot or message.channel.id != self.channel.id:
+            return
+
+        # Anti-copy-paste check
+        if ZERO_WIDTH in message.content:
+            self.paste_blocked_count += 1
+            return
+
+        cleaned = " ".join(message.content.strip().lower().split())
+        if cleaned != self.current_word.lower():
+            return
+
+        async with self.input_lock:
+            if not self.active or not self.accepting_input or self.hp <= 0:
+                return
+            uid = message.author.id
+            if uid in self.round_submitted_ids:
+                return
+
+            self.round_submitted_ids.add(uid)
+            # Auto-enroll late-joining operators so subsequent waves track them too
+            self.registered_units[uid] = message.author.display_name
+            self.consecutive_misses[uid] = 0
+
+            elapsed = max(0.25, time.monotonic() - self.round_start_ts)
+            raw_wpm = round((len(self.current_word) / 5.0) / (elapsed / 60.0))
+            capped_wpm = min(raw_wpm, 220)
+
+            rank_in_round = len(self.round_hits) + 1
+            dmg_mult = ROUND_PLACEMENT_DMG_MULT.get(rank_in_round, 1.0)
+            bonus_xp = ROUND_PLACEMENT_XP.get(rank_in_round, 0)
+
+            # Speed-scaled damage: faster typing -> higher damage
+            base_dmg = 18 + min(capped_wpm, 160) * 0.45
+            damage = max(15, round(base_dmg * dmg_mult))
+
+            self.hp = max(0, self.hp - damage)
+
+            pstat = self.participants.setdefault(
+                uid,
+                {
+                    "name": message.author.display_name,
+                    "words": 0,
+                    "damage": 0,
+                    "round_bonus_xp": 0,
+                    "top3_hits": 0,
+                    "best_wpm": 0,
+                },
+            )
+            pstat["name"] = message.author.display_name
+            pstat["words"] += 1
+            pstat["damage"] += damage
+            pstat["round_bonus_xp"] += bonus_xp
+            if rank_in_round <= 3:
+                pstat["top3_hits"] += 1
+            if capped_wpm > pstat["best_wpm"]:
+                pstat["best_wpm"] = capped_wpm
+
+            self.round_hits.append(
+                {
+                    "uid": uid,
+                    "name": message.author.display_name,
+                    "rank": rank_in_round,
+                    "elapsed": elapsed,
+                    "wpm": capped_wpm,
+                    "damage": damage,
+                    "bonus_xp": bonus_xp,
+                }
+            )
+
+            if self.hp <= 0:
+                self.last_hitter_id = uid
+                self.accepting_input = False
+                self.round_done_event.set()
+            elif self.registered_units and set(self.registered_units.keys()).issubset(
+                self.round_submitted_ids
+            ):
+                # All active registered units finished typing — advance immediately
+                self.round_completed_early = True
+                self.accepting_input = False
+                self.round_done_event.set()
+
+    def build_registration_embed(self, end_ts: int, closed: bool = False) -> discord.Embed:
+        count = len(self.registered_units)
+        if count > 0:
+            names = ", ".join(f"**{n}**" for n in list(self.registered_units.values())[:15])
+            if count > 15:
+                names += f" *(+{count - 15} more)*"
+            squad_text = f"**Registered Units ({count}):** {names}"
+        else:
+            squad_text = "**Registered Units (0):** *Awaiting operators...*"
+
+        status_line = (
+            "Registration closed — deploying Wave 01."
+            if closed
+            else f"Click **Join Fight** to deploy. Combat starts <t:{end_ts}:R> (`{REGISTRATION_SECONDS}s` window)."
+        )
+
+        embed = discord.Embed(
+            title=f"[THREAT DETECTED] {self.cfg['name']} ({self.cfg['code']})",
+            description=(
+                f"Hostile signature approaching Albetri perimeter.\n"
+                f"{status_line}\n\n"
+                f"Base HP: `{make_bar(self.hp, self.max_hp)}` **{self.hp}/{self.max_hp}**\n"
+                f"{squad_text}"
+            ),
+            color=self.cfg["color"],
+        )
+        embed.set_footer(
+            text="Waves advance immediately once all registered units type the directive (or when the timer expires)."
+        )
+        return embed
+
+    def build_round_embed(self, prev_summary: str | None) -> discord.Embed:
+        hp_bar = make_bar(self.hp, self.max_hp)
+        desc_parts = []
+        if prev_summary:
+            desc_parts.append(prev_summary)
+
+        desc_parts.append(
+            f"**TARGET DIRECTIVE (TYPE NOW):**\n"
+            f"### > {obfuscate_word(self.current_word)}"
+        )
+
+        embed = discord.Embed(
+            title=f"[{self.cfg['code']}] {self.cfg['name']} — WAVE {self.round_num:02d}/{self.cfg['max_rounds']:02d}",
+            description="\n\n".join(desc_parts),
+            color=self.cfg["color"],
+        )
+        embed.add_field(
+            name="Target Integrity",
+            value=f"`{hp_bar}` **{self.hp}/{self.max_hp} HP**",
+            inline=False,
+        )
+        squad_count = len(self.registered_units)
+        embed.set_footer(
+            text=(
+                f"Active Squad: {squad_count} • Max window: {self.cfg['round_seconds']}s • "
+                "Advances early once all squad members type"
+            )
+        )
+        return embed
+
+    def format_round_summary(self) -> str:
+        if not self.round_hits:
+            note = f"`[WAVE {self.round_num:02d}] No valid inputs received.`"
+            if self.paste_blocked_count > 0:
+                note += f"\n`[SECURITY] {self.paste_blocked_count} copy-paste attempt(s) rejected.`"
+            return note
+
+        lines = [f"**Wave {self.round_num:02d} Impact Log:**"]
+        for hit in self.round_hits[:3]:
+            tag = {1: "1ST", 2: "2ND", 3: "3RD"}[hit["rank"]]
+            lines.append(
+                f"`[{tag}]` **{hit['name']}** — {hit['damage']} DMG "
+                f"({hit['elapsed']:.2f}s / {hit['wpm']} WPM) `+{hit['bonus_xp']} XP`"
+            )
+        extra = len(self.round_hits) - 3
+        if extra > 0:
+            extra_dmg = sum(h["damage"] for h in self.round_hits[3:])
+            lines.append(f"`[+]` {extra} other unit(s) dealt {extra_dmg} DMG.")
+        if self.paste_blocked_count > 0:
+            lines.append(f"`[SECURITY]` {self.paste_blocked_count} copy-paste attempt(s) blocked.")
+        return "\n".join(lines)
+
+    async def run(
+        self,
+        skip_countdown: bool = False,
+        initiator: discord.Member | None = None,
+    ):
+        try:
+            ping_content = f"<@&{THREAT_ALERTS_ROLE_ID}>" if THREAT_ALERTS_ROLE_ID else None
+            status_msg: discord.Message | None = None
+
+            # 1. 20-second registration window (unless skipped by admin test)
+            if skip_countdown:
+                if initiator:
+                    self.registered_units[initiator.id] = initiator.display_name
+            else:
+                end_ts = int(time.time()) + REGISTRATION_SECONDS
+                self.registration_open = True
+                reg_view = RegistrationView(self, end_ts)
+                status_msg = await self.channel.send(
+                    content=ping_content,
+                    embed=self.build_registration_embed(end_ts),
+                    view=reg_view,
+                    allowed_mentions=discord.AllowedMentions(roles=True),
+                )
+                await asyncio.sleep(REGISTRATION_SECONDS)
+                self.registration_open = False
+                reg_view.disable_all()
+                reg_view.stop()
+
+                if not self.registered_units:
+                    await self.finish_retreat(
+                        status_msg,
+                        reason=f"No units registered during the {REGISTRATION_SECONDS}s interception window.",
+                        clear_view=reg_view,
+                    )
+                    return
+
+                self.apply_squad_scaling()
+                try:
+                    await status_msg.edit(
+                        embed=self.build_registration_embed(end_ts, closed=True),
+                        view=reg_view,
+                    )
+                except discord.HTTPException:
+                    pass
+
+            prev_summary: str | None = None
+            last_round_had_hits = True
+
+            # 2. Combat waves
+            while self.round_num < self.cfg["max_rounds"] and self.hp > 0:
+                self.round_num += 1
+                self.current_word = self.pick_word()
+                self.round_hits = []
+                self.round_submitted_ids = set()
+                self.round_completed_early = False
+                self.paste_blocked_count = 0
+                self.round_done_event.clear()
+                self.round_start_ts = time.monotonic()
+                self.accepting_input = True
+
+                embed = self.build_round_embed(prev_summary)
+                if status_msg is None or last_round_had_hits:
+                    send_ping = ping_content if (status_msg is None and skip_countdown) else None
+                    status_msg = await self.channel.send(
+                        content=send_ping,
+                        embed=embed,
+                        allowed_mentions=discord.AllowedMentions(roles=True),
+                    )
+                else:
+                    # Quiet channel: edit in-place instead of spamming new embeds
+                    try:
+                        await status_msg.edit(embed=embed)
+                    except discord.HTTPException:
+                        status_msg = await self.channel.send(embed=embed)
+
+                try:
+                    await asyncio.wait_for(
+                        self.round_done_event.wait(),
+                        timeout=self.cfg["round_seconds"],
+                    )
+                except asyncio.TimeoutError:
+                    pass
+
+                self.accepting_input = False
+
+                if self.hp <= 0:
+                    await self.finish_victory()
+                    return
+
+                # Drop AFK units after 2 consecutive missed waves so active players aren't stalled
+                for uid in list(self.registered_units.keys()):
+                    if uid not in self.round_submitted_ids:
+                        self.consecutive_misses[uid] = self.consecutive_misses.get(uid, 0) + 1
+                        if (
+                            self.consecutive_misses[uid] >= AFK_DROP_MISSES
+                            and len(self.registered_units) > 1
+                        ):
+                            self.registered_units.pop(uid, None)
+
+                prev_summary = self.format_round_summary()
+                if self.round_hits:
+                    self.idle_rounds = 0
+                    last_round_had_hits = True
+                    if self.round_completed_early:
+                        await asyncio.sleep(WAVE_TRANSITION_DELAY)
+                else:
+                    self.idle_rounds += 1
+                    last_round_had_hits = False
+                    if self.idle_rounds >= self.cfg["idle_retreat_rounds"]:
+                        await self.finish_retreat(status_msg, reason="No operator response.")
+                        return
+
+            # Ran out of waves
+            await self.finish_retreat(status_msg, reason="Target escaped past the outer perimeter.")
+        finally:
+            self.active = False
+            self.registration_open = False
+            self.accepting_input = False
+
+    async def finish_retreat(
+        self,
+        status_msg: discord.Message | None,
+        reason: str,
+        clear_view: discord.ui.View | None = None,
+    ):
+        embed = discord.Embed(
+            title=f"[TARGET ESCAPED] {self.cfg['name']}",
+            description=(
+                f"{reason}\n"
+                f"Remaining HP: **{self.hp}/{self.max_hp}**.\n"
+                "No bounty XP awarded."
+            ),
+            color=discord.Color.dark_grey(),
+        )
+        embed.set_footer(text="CASI sensors returning to standby.")
+        if status_msg and not self.participants:
+            try:
+                await status_msg.edit(embed=embed, view=clear_view)
+                return
+            except discord.HTTPException:
+                pass
+        await self.channel.send(embed=embed)
+
+    async def finish_victory(self):
+        data = load_combat_data()
+
+        # Determine MVP (most words typed; tiebreak by total damage)
+        max_words = max(p["words"] for p in self.participants.values())
+        mvp_candidates = [
+            (uid, p) for uid, p in self.participants.items() if p["words"] == max_words
+        ]
+        max_mvp_dmg = max(p["damage"] for _, p in mvp_candidates)
+        mvp_ids = {uid for uid, p in mvp_candidates if p["damage"] == max_mvp_dmg}
+
+        consolation_xp = self.cfg["consolation_xp"]
+        mvp_xp = self.cfg["mvp_xp"]
+        last_hit_xp = self.cfg["last_hit_xp"]
+
+        payout_rows = []
+        rank_ups = []
+
+        for uid, fstat in self.participants.items():
+            player = get_player(data, uid, fstat["name"])
+            old_rank, _, _, _ = get_rank_info(player["xp"])
+
+            is_first_today, streak = update_streak_on_kill(player)
+            is_mvp = uid in mvp_ids
+            is_finisher = uid == self.last_hitter_id
+
+            raw_xp = consolation_xp + fstat["round_bonus_xp"]
+            if is_mvp:
+                raw_xp += mvp_xp
+            if is_finisher:
+                raw_xp += last_hit_xp
+
+            # Streak multiplier: +5% per day up to +25% (starts at day 2)
+            streak_bonus_pct = min(25, max(0, (streak - 1) * 5))
+            first_kill_pct = 50 if is_first_today else 0
+            total_mult = 1.0 + (streak_bonus_pct + first_kill_pct) / 100.0
+            final_xp = round(raw_xp * total_mult)
+
+            player["xp"] += final_xp
+            player["daily_xp"] += final_xp
+            player["kills"] += 1
+            player["daily_kills"] += 1
+            player["words_typed"] += fstat["words"]
+            player["top3_hits"] += fstat["top3_hits"]
+            player["best_wpm"] = max(player["best_wpm"], fstat["best_wpm"])
+            if is_mvp:
+                player["mvps"] += 1
+            if is_finisher:
+                player["last_hits"] += 1
+
+            new_rank, _, _, _ = get_rank_info(player["xp"])
+            if new_rank != old_rank:
+                rank_ups.append(f"**{fstat['name']}** promoted to `{new_rank}`")
+
+            tags = []
+            if is_mvp:
+                tags.append("MVP")
+            if is_finisher:
+                tags.append("LAST HIT")
+            if is_first_today:
+                tags.append("1ST KILL +50%")
+            if streak_bonus_pct > 0:
+                tags.append(f"STREAK {streak}D +{streak_bonus_pct}%")
+
+            payout_rows.append(
+                {
+                    "name": fstat["name"],
+                    "xp": final_xp,
+                    "words": fstat["words"],
+                    "damage": fstat["damage"],
+                    "best_wpm": fstat["best_wpm"],
+                    "tags": tags,
+                }
+            )
+
+        save_combat_data(data)
+
+        if self.channel.guild:
+            await sync_server_titles(self.channel.guild)
+
+        payout_rows.sort(key=lambda r: (r["xp"], r["damage"]), reverse=True)
+
+        mvp_names = ", ".join(self.participants[u]["name"] for u in mvp_ids)
+        finisher_name = (
+            self.participants[self.last_hitter_id]["name"]
+            if self.last_hitter_id in self.participants
+            else "Unknown"
+        )
+
+        lines = []
+        for row in payout_rows[:10]:
+            tag_str = f" `[{ ' | '.join(row['tags']) }]`" if row["tags"] else ""
+            lines.append(
+                f"• **{row['name']}** — **+{row['xp']} XP** "
+                f"({row['words']}w / {row['damage']} DMG / peak {row['best_wpm']} WPM){tag_str}"
+            )
+        if len(payout_rows) > 10:
+            lines.append(f"*...and {len(payout_rows) - 10} more unit(s) received participation XP.*")
+
+        embed = discord.Embed(
+            title=f"[TARGET NEUTRALIZED] {self.cfg['name']}",
+            description=(
+                f"Defeated in **{self.round_num}** wave(s).\n\n"
+                f"**Most Words (MVP):** {mvp_names} (`+{mvp_xp} XP`)\n"
+                f"**Last Hit (Finisher):** {finisher_name} (`+{last_hit_xp} XP`)\n"
+                f"**Participation Base:** `+{consolation_xp} XP` (+ Top-3 wave bonuses)"
+            ),
+            color=discord.Color.green(),
+        )
+        embed.add_field(name="Combat Payouts", value="\n".join(lines), inline=False)
+
+        if rank_ups:
+            embed.add_field(
+                name="Clearance Promotions",
+                value="\n".join(rank_ups),
+                inline=False,
+            )
+
+        embed.set_footer(text="Use /leaderboard and /stats to inspect rankings and clearance progress.")
+        await self.channel.send(embed=embed)
+
+
+def pick_random_tier() -> str:
+    keys = list(MOB_TIERS.keys())
+    weights = [MOB_TIERS[k]["weight"] for k in keys]
+    return random.choices(keys, weights=weights, k=1)[0]
+
+
+# ==========================================
 # BOT SETUP
 # ==========================================
 class GameBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.members = True
+        intents.message_content = True  # Required to read typed words in the game channel
         super().__init__(command_prefix="!", intents=intents)
+
+        self.active_encounter: MobEncounter | None = None
+        self.encounter_lock = asyncio.Lock()
+        self.spawner_task: asyncio.Task | None = None
 
     async def setup_hook(self):
         self.add_view(RoleView())
         if not daily_title_reset.is_running():
             daily_title_reset.start()
+        if self.spawner_task is None or self.spawner_task.done():
+            self.spawner_task = asyncio.create_task(self.auto_spawn_loop())
         await self.tree.sync()
 
     async def on_ready(self):
         print(f"Logged in as {self.user} (ID: {self.user.id})")
 
+    async def on_message(self, message: discord.Message):
+        if message.author.bot:
+            return
+        enc = self.active_encounter
+        if enc and enc.active and message.channel.id == enc.channel.id:
+            await enc.handle_message(message)
+
+    async def start_encounter(
+        self,
+        channel: discord.TextChannel,
+        tier_key: str | None = None,
+        skip_countdown: bool = False,
+        initiator: discord.Member | None = None,
+    ) -> tuple[bool, str]:
+        async with self.encounter_lock:
+            if self.active_encounter and self.active_encounter.active:
+                return False, "A threat encounter is already active in this channel."
+
+            chosen_tier = tier_key or pick_random_tier()
+            encounter = MobEncounter(channel, chosen_tier)
+            self.active_encounter = encounter
+
+        async def _runner():
+            try:
+                await encounter.run(skip_countdown=skip_countdown, initiator=initiator)
+            finally:
+                if self.active_encounter is encounter:
+                    self.active_encounter = None
+
+        asyncio.create_task(_runner())
+        return True, chosen_tier
+
+    async def auto_spawn_loop(self):
+        await self.wait_until_ready()
+        while not self.is_closed():
+            wait_seconds = random.randint(SPAWN_MIN_SECONDS, SPAWN_MAX_SECONDS)
+            await asyncio.sleep(wait_seconds)
+            if not PUZZLE_CHANNEL_ID:
+                continue
+            channel = self.get_channel(PUZZLE_CHANNEL_ID)
+            if isinstance(channel, discord.TextChannel):
+                await self.start_encounter(channel)
+
 
 bot = GameBot()
+
+
+@tasks.loop(time=datetime.time(hour=0, minute=1))  # Runs daily at 00:01
+async def daily_title_reset():
+    for guild in bot.guilds:
+        await sync_server_titles(guild)
 
 
 # ==========================================
@@ -97,6 +949,8 @@ bot = GameBot()
 # ==========================================
 @bot.event
 async def on_member_join(member: discord.Member):
+    if not WELCOME_CHANNEL_ID:
+        return
     channel = member.guild.get_channel(WELCOME_CHANNEL_ID)
     if not channel:
         return
@@ -106,7 +960,7 @@ async def on_member_join(member: discord.Member):
         description=(
             f"Hey {member.mention}, glad you made it.\n\n"
             "• Check out the rules channel to get oriented.\n"
-            "• Grab your ping roles so you don't miss devlogs or playtests."
+            "• Grab your ping roles so you don't miss devlogs, playtests, or threat alerts."
         ),
         color=discord.Color.blurple(),
     )
@@ -120,6 +974,7 @@ async def on_member_join(member: discord.Member):
 # 2. STYLED RULES EMBED COMMAND
 # ==========================================
 @bot.tree.command(name="post_rules", description="Post the styled server rules embed")
+@app_commands.default_permissions(administrator=True)
 @app_commands.checks.has_permissions(administrator=True)
 async def post_rules(interaction: discord.Interaction):
     if interaction.channel_id != RULES_CHANNEL_ID:
@@ -158,6 +1013,7 @@ async def post_rules(interaction: discord.Interaction):
 # 3. BUTTON-BASED ROLE MENU COMMAND
 # ==========================================
 @bot.tree.command(name="post_roles", description="Post the self-assignable role menu")
+@app_commands.default_permissions(administrator=True)
 @app_commands.checks.has_permissions(administrator=True)
 async def post_roles(interaction: discord.Interaction):
     if interaction.channel_id != RULES_CHANNEL_ID:
@@ -176,532 +1032,206 @@ async def post_roles(interaction: discord.Interaction):
 
 
 # ==========================================
-# 4. BLACK SAND EXPEDITION, WORKSHOP & TITLES
+# 4. THREAT INTERCEPTION COMMANDS
 # ==========================================
-UPGRADES = {
-    "battery": {
-        "name": "Power Cell",
-        "desc": "+20 Max Battery per level",
-        "base_cost": 200,
-        "max_level": 6,
-    },
-    "chassis": {
-        "name": "Reinforced Chassis",
-        "desc": "-8% Battery drain per level",
-        "base_cost": 250,
-        "max_level": 6,
-    },
-    "scanner": {
-        "name": "Optical Scanner",
-        "desc": "-4% Hazard chance per level",
-        "base_cost": 250,
-        "max_level": 5,
-    },
-    "cargo": {
-        "name": "Cargo Bay",
-        "desc": "+25% Scrap yield per level",
-        "base_cost": 200,
-        "max_level": 6,
-    },
-}
-
-
-def get_upgrade_cost(key: str, current_level: int) -> int:
-    base = UPGRADES[key]["base_cost"]
-    return round((base * (2.2 ** current_level)) / 10) * 10
-
-
-def load_dive_data() -> dict:
-    try:
-        with open(DATA_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
-
-
-def save_dive_data(data: dict):
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-
-
-def get_player(data: dict, user_id: int, display_name: str) -> dict:
-    uid = str(user_id)
-    if uid not in data:
-        data[uid] = {}
-
-    p = data[uid]
-    p["name"] = display_name
-    old_scrap = p.pop("total_scrap", 0)
-    old_depth = p.pop("best_depth", 0)
-
-    p.setdefault("scrap", old_scrap)             # Persistent spendable wallet
-    p.setdefault("lifetime_scrap", old_scrap)    # All-time stat
-    p.setdefault("best_distance", old_depth)     # All-time furthest km
-    p.setdefault("last_explore_ts", 0)           # Unix timestamp for 1h cooldown
-    p.setdefault("upgrades", {"battery": 0, "chassis": 0, "scanner": 0, "cargo": 0})
-    p.setdefault("badges", [])
-
-    # Auto-reset daily stats when a new day starts
-    today = str(date.today())
-    if p.get("daily_date") != today:
-        p["daily_date"] = today
-        p["daily_scrap"] = 0
-        p["daily_best_distance"] = 0
-
-    return p
-
-
-async def sync_server_titles(guild: discord.Guild):
-    data = load_dive_data()
-    if not data:
-        return
-
-    today = str(date.today())
-
-    todays_players = [
-        (uid, p) for uid, p in data.items()
-        if p.get("daily_date") == today and p.get("daily_scrap", 0) > 0
+@bot.tree.command(name="spawn_mob", description="[Admin] Spawn a threat encounter immediately for testing")
+@app_commands.default_permissions(administrator=True)
+@app_commands.checks.has_permissions(administrator=True)
+@app_commands.describe(
+    tier="Mob tier to spawn (leave empty for random)",
+    skip_countdown="Skip the 20s Join Fight registration window and start Wave 01 solo immediately",
+)
+@app_commands.choices(
+    tier=[
+        app_commands.Choice(name="Random", value="random"),
+        app_commands.Choice(name="Class-I: Rogue Drone", value="drone"),
+        app_commands.Choice(name="Class-II: Dune Stalker", value="stalker"),
+        app_commands.Choice(name="Class-III: Corrupted Siege Core (Boss)", value="siege"),
     ]
-    daily_winner_id = max(todays_players, key=lambda x: x[1]["daily_scrap"])[0] if todays_players else None
-
-    alltime_players = [(uid, p) for uid, p in data.items() if p.get("lifetime_scrap", 0) > 0]
-    apex_winner_id = max(alltime_players, key=lambda x: x[1]["lifetime_scrap"])[0] if alltime_players else None
-
-    distance_players = [(uid, p) for uid, p in data.items() if p.get("best_distance", 0) > 0]
-    deepest_winner_id = max(distance_players, key=lambda x: x[1]["best_distance"])[0] if distance_players else None
-
-    async def assign_unique_role(role_id: int, winner_uid: str | None, badge_key: str = None):
-        role = guild.get_role(role_id)
-        if not role:
-            return
-        winner_int = int(winner_uid) if winner_uid else None
-
-        for member in role.members:
-            if member.id != winner_int:
-                await member.remove_roles(role, reason="CASI title transferred")
-
-        if winner_int:
-            member = guild.get_member(winner_int)
-            if member and role not in member.roles:
-                await member.add_roles(role, reason="CASI record achieved")
-            if badge_key and winner_uid in data:
-                badges = data[winner_uid].setdefault("badges", [])
-                if badge_key not in badges:
-                    badges.append(badge_key)
-
-    await assign_unique_role(ROLE_DAILY_CHAMP, daily_winner_id, "👑 Daily #1")
-    await assign_unique_role(ROLE_ALLTIME_SCRAP, apex_winner_id, "💎 All-Time Apex")
-    await assign_unique_role(ROLE_DEEPEST_KM, deepest_winner_id, "🧭 Deepest Pathfinder")
-    save_dive_data(data)
-
-
-@tasks.loop(time=datetime.time(hour=0, minute=1))  # Runs daily at 00:01
-async def daily_title_reset():
-    for guild in bot.guilds:
-        await sync_server_titles(guild)
-
-
-class DesertExploreView(discord.ui.View):
-    def __init__(self, user: discord.Member, upgrades: dict):
-        super().__init__(timeout=180)
-        self.user_id = user.id
-        self.user_name = user.display_name
-
-        # Apply workshop upgrades
-        self.max_battery = 100 + (upgrades["battery"] * 20)
-        self.drain_mult = 1.0 - (upgrades["chassis"] * 0.08)
-        self.hazard_reduction = upgrades["scanner"] * 4
-        self.scrap_mult = 1.0 + (upgrades["cargo"] * 0.25)
-
-        self.distance = 1
-        self.battery = self.max_battery
-        self.scrap = 0
-        self.last_outcome = "start"  # "start", "loot", "hazard"
-        self.last_gain = 0
-        self.last_drain = 0
-        self.last_event = "Unit deployed beyond Albetri's outer wall. Black sand scanners online."
-
-    def build_embed(self, status: str = "active") -> discord.Embed:
-        if status == "returned":
-            color = discord.Color.green()
-            title = "Return Successful — Back Inside Albetri"
-            headline = f"### BANKED +{self.scrap} SCRAP"
-        elif status == "destroyed":
-            color = discord.Color.red()
-            title = "Signal Lost — Unit Shut Down in the Black Sand"
-            headline = "### UNIT DESTROYED — LOOT LOST"
-        elif self.last_outcome == "loot":
-            color = discord.Color.gold()
-            title = f"Black Sand Expedition — {self.distance} km"
-            headline = f"### SALVAGE FOUND: +{self.last_gain} SCRAP"
-        elif self.last_outcome == "hazard":
-            color = discord.Color.orange()
-            title = f"Black Sand Expedition — {self.distance} km"
-            headline = f"### ⚠️ HAZARD HIT: -{self.last_drain} BATTERY"
-        else:
-            color = discord.Color.purple()
-            title = f"Black Sand Expedition — {self.distance} km"
-            headline = "### EXPEDITION INITIALIZED"
-
-        pct = (self.battery / self.max_battery) * 100
-        bars = max(0, round((self.battery / self.max_battery) * 10))
-        battery_color = "🟩" if pct > 60 else ("🟧" if pct > 30 else "🟥")
-        battery_bar = battery_color * bars + "⬛" * (10 - bars)
-
-        scrap_text = f"**{self.scrap}**"
-        if status == "active" and self.last_outcome == "loot":
-            scrap_text += f"  `(+{self.last_gain})`"
-
-        battery_text = f"{battery_bar} **{self.battery}/{self.max_battery}**"
-        if status == "active" and self.last_drain > 0:
-            battery_text += f"  `(-{self.last_drain})`"
-
-        embed = discord.Embed(
-            title=title,
-            description=f"{headline}\n{self.last_event}",
-            color=color,
-        )
-        embed.add_field(name="Battery", value=battery_text, inline=False)
-        embed.add_field(name="Unbanked Scrap", value=scrap_text, inline=True)
-        embed.add_field(name="Distance", value=f"**{self.distance} km**", inline=True)
-        embed.set_footer(text=f"Operator: {self.user_name} • Further into the desert = higher scrap, deadlier hazards")
-        return embed
-
-    def disable_all(self):
-        for item in self.children:
-            item.disabled = True
-
-    @discord.ui.button(label="Push Further", style=discord.ButtonStyle.primary)
-    async def push_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message(
-                "This isn't your expedition! Run `/explore` to start your own.", ephemeral=True
-            )
-            return
-
-        self.distance += 1
-        roll = random.randint(1, 100)
-        base_hazard = min(24 + (self.distance * 5), 68)
-        hazard_chance = max(10, base_hazard - self.hazard_reduction)
-
-        if roll <= hazard_chance:
-            raw_damage = random.randint(16, 30) + (self.distance * 2)
-            damage = max(5, round(raw_damage * self.drain_mult))
-            self.battery = max(0, self.battery - damage)
-            self.last_outcome = "hazard"
-            self.last_gain = 0
-            self.last_drain = damage
-            hazards = [
-                "A hostile desert creature ambushed your unit!",
-                "A black-sand static storm tore across the dunes.",
-                "Ruined masonry collapsed onto your chassis.",
-                "A rogue Albetri automaton opened fire!",
-            ]
-            self.last_event = random.choice(hazards)
-        else:
-            raw_drain = random.randint(6, 12)
-            drain = max(3, round(raw_drain * self.drain_mult))
-            raw_found = random.randint(18, 36) * self.distance
-            found = round(raw_found * self.scrap_mult)
-
-            self.battery = max(0, self.battery - drain)
-            self.scrap += found
-            self.last_outcome = "loot"
-            self.last_gain = found
-            self.last_drain = drain
-            finds = [
-                "Salvaged an intact memory core from the ruins.",
-                "Looted a dormant automaton's module bay.",
-                "Uncovered an old Albetri supply cache buried in the sand.",
-                "Recovered high-grade alloys from a wrecked transport.",
-            ]
-            self.last_event = random.choice(finds)
-
-        if self.battery <= 0:
-            self.scrap = 0
-            self.last_event += "\n**All unbanked scrap was lost in the desert.**"
-            self.disable_all()
-            await interaction.response.edit_message(embed=self.build_embed("destroyed"), view=self)
-            self.stop()
-            return
-
-        await interaction.response.edit_message(embed=self.build_embed("active"), view=self)
-
-    @discord.ui.button(label="Return to Albetri", style=discord.ButtonStyle.success)
-    async def return_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your expedition!", ephemeral=True)
-            return
-
-        data = load_dive_data()
-        player = get_player(data, self.user_id, self.user_name)
-        player["scrap"] += self.scrap
-        player["lifetime_scrap"] += self.scrap
-        player["daily_scrap"] += self.scrap
-        player["best_distance"] = max(player["best_distance"], self.distance)
-        player["daily_best_distance"] = max(player["daily_best_distance"], self.distance)
-        save_dive_data(data)
-
-        if interaction.guild:
-            await sync_server_titles(interaction.guild)
-
-        self.last_event = (
-            f"Today's Scrap: **{player['daily_scrap']}** • Wallet: **{player['scrap']} Scrap**.\n"
-            "Use `/workshop` to upgrade your unit's modules."
-        )
-        self.disable_all()
-        await interaction.response.edit_message(embed=self.build_embed("returned"), view=self)
-        self.stop()
-
-
-class WorkshopView(discord.ui.View):
-    BUTTON_META = {
-        "battery": ("Power Cell", "+20 Bat"),
-        "chassis": ("Chassis", "-8% Drain"),
-        "scanner": ("Scanner", "-4% Risk"),
-        "cargo":   ("Cargo Bay", "+25% Scrap"),
-    }
-
-    def __init__(self, user: discord.Member):
-        super().__init__(timeout=180)
-        self.user_id = user.id
-        self.user_name = user.display_name
-        self.refresh_buttons()
-
-    def build_embed(self) -> discord.Embed:
-        data = load_dive_data()
-        player = get_player(data, self.user_id, self.user_name)
-
-        embed = discord.Embed(
-            title="Albetri Module Workshop",
-            description=(
-                f"Spendable Scrap: **{player['scrap']}**\n"
-                f"Lifetime Scrap: **{player['lifetime_scrap']}** • Best Distance: **{player['best_distance']} km**\n\n"
-                "Select a module below to upgrade:"
-            ),
-            color=discord.Color.teal(),
-        )
-        embed.set_footer(text="Spending scrap does not lower your /leaderboard rank.")
-        return embed
-
-    def refresh_buttons(self):
-        self.clear_items()
-        data = load_dive_data()
-        player = get_player(data, self.user_id, self.user_name)
-        upgrades = player["upgrades"]
-
-        for idx, (key, info) in enumerate(UPGRADES.items()):
-            lvl = upgrades[key]
-            max_lvl = info["max_level"]
-            is_maxed = lvl >= max_lvl
-            cost = 0 if is_maxed else get_upgrade_cost(key, lvl)
-            can_afford = (not is_maxed) and (player["scrap"] >= cost)
-
-            short_name, short_bonus = self.BUTTON_META[key]
-            if is_maxed:
-                label = f"{short_name} (MAX) • {short_bonus}"
-            else:
-                label = f"{short_name} ({lvl}/{max_lvl}) • {short_bonus} • {cost}"
-
-            btn = discord.ui.Button(
-                label=label,
-                style=discord.ButtonStyle.success if can_afford else discord.ButtonStyle.secondary,
-                disabled=not can_afford,
-                row=idx // 2,  # Clean 2x2 grid
-            )
-
-            async def make_callback(interaction: discord.Interaction, module_key=key):
-                if interaction.user.id != self.user_id:
-                    await interaction.response.send_message(
-                        "Open your own workshop with `/workshop`.", ephemeral=True
-                    )
-                    return
-
-                d = load_dive_data()
-                p = get_player(d, self.user_id, self.user_name)
-                cur_lvl = p["upgrades"][module_key]
-                if cur_lvl >= UPGRADES[module_key]["max_level"]:
-                    await interaction.response.send_message("Module already maxed.", ephemeral=True)
-                    return
-
-                price = get_upgrade_cost(module_key, cur_lvl)
-                if p["scrap"] < price:
-                    await interaction.response.send_message("Not enough scrap!", ephemeral=True)
-                    return
-
-                p["scrap"] -= price
-                p["upgrades"][module_key] += 1
-                save_dive_data(d)
-
-                self.refresh_buttons()
-                await interaction.response.edit_message(embed=self.build_embed(), view=self)
-
-            btn.callback = make_callback
-            self.add_item(btn)
-
-
-@bot.tree.command(name="explore", description="Launch an hourly expedition into the Black Sand")
-async def explore(interaction: discord.Interaction):
+)
+async def spawn_mob(
+    interaction: discord.Interaction,
+    tier: app_commands.Choice[str] | None = None,
+    skip_countdown: bool = False,
+):
     if interaction.channel_id != PUZZLE_CHANNEL_ID:
         await interaction.response.send_message(
-            f"Expeditions can only be launched in <#{PUZZLE_CHANNEL_ID}>.", ephemeral=True
+            f"Threats can only be spawned in <#{PUZZLE_CHANNEL_ID}>.", ephemeral=True
         )
         return
 
-    now = time.time()
-    data = load_dive_data()
-    player = get_player(data, interaction.user.id, interaction.user.display_name)
-    elapsed = now - player["last_explore_ts"]
-
-    if not TEST_MODE and elapsed < COOLDOWN_SECONDS:
-        remaining = int(COOLDOWN_SECONDS - elapsed)
-        mins, secs = divmod(remaining, 60)
-        await interaction.response.send_message(
-            f"Your unit is still recharging. Next expedition available in **{mins}m {secs}s**.",
-            ephemeral=True,
-        )
+    tier_key = None if (tier is None or tier.value == "random") else tier.value
+    started, info = await bot.start_encounter(
+        interaction.channel,
+        tier_key=tier_key,
+        skip_countdown=skip_countdown,
+        initiator=interaction.user,
+    )
+    if not started:
+        await interaction.response.send_message(info, ephemeral=True)
         return
 
-    player["last_explore_ts"] = now
-    save_dive_data(data)
-
-    view = DesertExploreView(interaction.user, player["upgrades"])
-    await interaction.response.send_message(embed=view.build_embed("active"), view=view)
-
-
-@bot.tree.command(name="workshop", description="Upgrade your robot's modules with banked scrap")
-async def workshop(interaction: discord.Interaction):
-    if interaction.channel_id != PUZZLE_CHANNEL_ID:
-        await interaction.response.send_message(
-            f"The workshop can only be used in <#{PUZZLE_CHANNEL_ID}>.", ephemeral=True
-        )
-        return
-
-    view = WorkshopView(interaction.user)
-    await interaction.response.send_message(embed=view.build_embed(), view=view)
+    mob_name = MOB_TIERS[info]["name"]
+    await interaction.response.send_message(
+        f"Spawn initiated: **{mob_name}** (`{info}`).", ephemeral=True
+    )
 
 
-@bot.tree.command(name="leaderboard", description="View today's top Black Sand explorers")
-async def leaderboard(interaction: discord.Interaction):
+@bot.tree.command(name="leaderboard", description="View top Albetri operators by XP or speed")
+@app_commands.describe(scope="Choose which ranking to view")
+@app_commands.choices(
+    scope=[
+        app_commands.Choice(name="All-Time XP", value="alltime"),
+        app_commands.Choice(name="Daily XP", value="daily"),
+        app_commands.Choice(name="Fastest WPM", value="wpm"),
+    ]
+)
+async def leaderboard(
+    interaction: discord.Interaction,
+    scope: app_commands.Choice[str] | None = None,
+):
     if interaction.channel_id != PUZZLE_CHANNEL_ID:
         await interaction.response.send_message(
             f"The leaderboard can only be viewed in <#{PUZZLE_CHANNEL_ID}>.", ephemeral=True
         )
         return
 
+    mode = scope.value if scope else "alltime"
+    data = load_combat_data()
     today = str(date.today())
-    data = load_dive_data()
-    todays_players = [
-        entry for entry in data.values()
-        if entry.get("daily_date") == today and entry.get("daily_scrap", 0) > 0
-    ]
 
-    if not todays_players:
-        await interaction.response.send_message(
-            "No expeditions completed today yet. Run `/explore` to take the #1 spot!"
-        )
-        return
+    if mode == "daily":
+        entries = [
+            e for e in data.values()
+            if e.get("daily_date") == today and e.get("daily_xp", 0) > 0
+        ]
+        if not entries:
+            await interaction.response.send_message(
+                "No threats neutralized today yet. Wait for the next spawn to claim #1!"
+            )
+            return
+        ranked = sorted(entries, key=lambda x: x["daily_xp"], reverse=True)[:10]
+        title = f"CASI Daily Leaderboard ({today})"
+        lines = [
+            f"`#{i:02d}` **{e['name']}** — **{e['daily_xp']} XP** "
+            f"*(Kills today: {e.get('daily_kills', 0)})*"
+            for i, e in enumerate(ranked, start=1)
+        ]
+        footer = "Daily XP resets every day at midnight."
 
-    ranked = sorted(todays_players, key=lambda x: x["daily_scrap"], reverse=True)[:10]
+    elif mode == "wpm":
+        entries = [e for e in data.values() if e.get("best_wpm", 0) > 0]
+        if not entries:
+            await interaction.response.send_message("No speed records logged yet.")
+            return
+        ranked = sorted(entries, key=lambda x: x["best_wpm"], reverse=True)[:10]
+        title = "CASI Peak Speed Leaderboard (WPM)"
+        lines = [
+            f"`#{i:02d}` **{e['name']}** — **{e['best_wpm']} WPM** "
+            f"*(Words: {e.get('words_typed', 0)} • Top-3 hits: {e.get('top3_hits', 0)})*"
+            for i, e in enumerate(ranked, start=1)
+        ]
+        footer = "Fastest verified single-directive typing speed."
 
-    lines = []
-    for i, entry in enumerate(ranked, start=1):
-        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(i, f"**#{i}**")
-        lines.append(
-            f"{medal} **{entry['name']}** — {entry['daily_scrap']} Scrap *(Furthest today: {entry['daily_best_distance']} km)*"
-        )
+    else:
+        entries = [e for e in data.values() if e.get("xp", 0) > 0]
+        if not entries:
+            await interaction.response.send_message("No combat records logged yet.")
+            return
+        ranked = sorted(entries, key=lambda x: x["xp"], reverse=True)[:10]
+        title = "CASI All-Time XP Leaderboard"
+        lines = []
+        for i, e in enumerate(ranked, start=1):
+            rank_title, _, _, _ = get_rank_info(e["xp"])
+            short_rank = rank_title.split("//")[-1].strip()
+            lines.append(
+                f"`#{i:02d}` **{e['name']}** — **{e['xp']:,} XP** "
+                f"`[{short_rank}]` *(Kills: {e.get('kills', 0)} • MVPs: {e.get('mvps', 0)})*"
+            )
+        footer = "Earn XP by intercepting threats in this channel."
 
     embed = discord.Embed(
-        title=f"🏆 CASI Daily Leaderboard ({today})",
+        title=title,
         description="\n".join(lines),
         color=discord.Color.gold(),
     )
-    embed.set_footer(text="Resets every day at midnight.")
+    embed.set_footer(text=footer)
     await interaction.response.send_message(embed=embed)
 
 
-@bot.tree.command(name="stats", description="Inspect a player's robot modules and expedition stats")
-@app_commands.describe(player="The player to inspect (leave empty to check your own stats)")
-async def stats(interaction: discord.Interaction, player: discord.Member = None):
+@bot.tree.command(name="stats", description="Inspect an operator's XP, rank, streak, and combat records")
+@app_commands.describe(player="The operator to inspect (leave empty for your own stats)")
+async def stats(interaction: discord.Interaction, player: discord.Member | None = None):
     if interaction.channel_id != PUZZLE_CHANNEL_ID:
         await interaction.response.send_message(
-            f"Player stats can only be checked in <#{PUZZLE_CHANNEL_ID}>.", ephemeral=True
+            f"Operator stats can only be checked in <#{PUZZLE_CHANNEL_ID}>.", ephemeral=True
         )
         return
 
     target = player or interaction.user
-    data = load_dive_data()
+    data = load_combat_data()
     uid = str(target.id)
 
     if uid not in data:
         await interaction.response.send_message(
-            f"**{target.display_name}** hasn't launched any expeditions yet.", ephemeral=True
+            f"**{target.display_name}** has no combat records yet.", ephemeral=True
         )
         return
 
     p = data[uid]
-    upgrades = p.get("upgrades", {"battery": 0, "chassis": 0, "scanner": 0, "cargo": 0})
+    xp = p.get("xp", 0)
+    rank_title, next_thresh, next_title, cur_thresh = get_rank_info(xp)
 
-    bat_lvl = upgrades.get("battery", 0)
-    cha_lvl = upgrades.get("chassis", 0)
-    sca_lvl = upgrades.get("scanner", 0)
-    car_lvl = upgrades.get("cargo", 0)
-
-    max_battery = 100 + (bat_lvl * 20)
-    drain_reduction = cha_lvl * 8
-    hazard_reduction = sca_lvl * 4
-    start_hazard = max(10, 34 - hazard_reduction)
-    max_hazard = max(10, 68 - hazard_reduction)
-    scrap_bonus = car_lvl * 25
+    if next_thresh is not None:
+        prog_bar = make_bar(xp - cur_thresh, next_thresh - cur_thresh, length=12)
+        rank_progress = f"`{prog_bar}` {xp:,} / {next_thresh:,} XP to **{next_title}**"
+    else:
+        rank_progress = f"`{make_bar(1, 1, length=12)}` **MAX CLEARANCE REACHED** ({xp:,} XP)"
 
     today = str(date.today())
-    if p.get("daily_date") == today:
-        daily_scrap = p.get("daily_scrap", 0)
-        daily_km = p.get("daily_best_distance", 0)
-    else:
-        daily_scrap = 0
-        daily_km = 0
+    daily_xp = p.get("daily_xp", 0) if p.get("daily_date") == today else 0
+    daily_kills = p.get("daily_kills", 0) if p.get("daily_date") == today else 0
+    cur_streak = effective_streak(p)
+    streak_pct = min(25, max(0, (cur_streak - 1) * 5))
 
     embed = discord.Embed(
-        title=f"Unit Diagnostics — {target.display_name}",
+        title=f"Operator Diagnostics — {target.display_name}",
+        description=f"**Clearance:** `{rank_title}`\n{rank_progress}",
         color=discord.Color.blurple(),
     )
     embed.set_thumbnail(url=target.display_avatar.url)
 
     embed.add_field(
-        name="Expedition Records",
+        name="Experience & Streak",
         value=(
-            f"**Wallet:** {p.get('scrap', 0)} Scrap\n"
-            f"**Today:** {daily_scrap} Scrap *(Best: {daily_km} km)*\n"
-            f"**All-Time:** {p.get('lifetime_scrap', 0)} Scrap *(Best: {p.get('best_distance', 0)} km)*"
+            f"**All-Time XP:** {xp:,}\n"
+            f"**Today:** {daily_xp:,} XP *(Kills: {daily_kills})*\n"
+            f"**Daily Streak:** {cur_streak} day(s) *(Best: {p.get('best_streak', 0)}d • Bonus: +{streak_pct}%)*"
         ),
         inline=False,
     )
+    embed.add_field(
+        name="Combat Metrics",
+        value=(
+            f"**Threats Neutralized:** {p.get('kills', 0)}\n"
+            f"**Words Typed:** {p.get('words_typed', 0)}\n"
+            f"**Top-3 Wave Hits:** {p.get('top3_hits', 0)}"
+        ),
+        inline=True,
+    )
+    embed.add_field(
+        name="Honors & Speed",
+        value=(
+            f"**Most Words (MVP):** {p.get('mvps', 0)}\n"
+            f"**Last Hits:** {p.get('last_hits', 0)}\n"
+            f"**Peak Speed:** {p.get('best_wpm', 0)} WPM"
+        ),
+        inline=True,
+    )
 
     badges = p.get("badges", [])
-    badge_text = " • ".join(badges) if badges else "*No badges earned yet*"
-    embed.add_field(name="Earned Badges", value=badge_text, inline=False)
-
-    embed.add_field(
-        name=f"Power Cell (Lv {bat_lvl}/{UPGRADES['battery']['max_level']})",
-        value=f"Max Battery: **{max_battery}**",
-        inline=True,
-    )
-    embed.add_field(
-        name=f"Reinforced Chassis (Lv {cha_lvl}/{UPGRADES['chassis']['max_level']})",
-        value=f"Battery Drain: **-{drain_reduction}%**",
-        inline=True,
-    )
-    embed.add_field(
-        name=f"Optical Scanner (Lv {sca_lvl}/{UPGRADES['scanner']['max_level']})",
-        value=f"Hazard Reduction: **-{hazard_reduction}%**\n*(Risk: {start_hazard}% → {max_hazard}%)*",
-        inline=True,
-    )
-    embed.add_field(
-        name=f"Cargo Bay (Lv {car_lvl}/{UPGRADES['cargo']['max_level']})",
-        value=f"Scrap Yield: **+{scrap_bonus}%** *(x{1 + scrap_bonus / 100:.2f})*",
-        inline=True,
-    )
+    badge_text = " ".join(f"`{b}`" for b in badges) if badges else "*None earned yet*"
+    embed.add_field(name="Earned Titles", value=badge_text, inline=False)
 
     await interaction.response.send_message(embed=embed)
 
@@ -711,38 +1241,49 @@ async def stats(interaction: discord.Interaction, player: discord.Member = None)
 # ==========================================
 def build_game_guide_embed() -> discord.Embed:
     embed = discord.Embed(
-        title="CASI Field Manual — Black Sand Expedition",
+        title="CASI Field Manual — Threat Interception",
         description=(
-            "Venture beyond Albetri's outer wall into the black sand, scavenge scrap from the ruins, "
-            "and upgrade your automaton to survive deeper sectors."
+            "Hostile desert units breach Albetri's perimeter at random intervals (30–90 min). "
+            "Work together to neutralize them before they escape — and race for bonus XP."
         ),
         color=discord.Color.blurple(),
     )
     embed.add_field(
-        name="Available Commands",
+        name="How Combat Works",
         value=(
-            "• **`/explore`** — Launch an expedition (1 per hour). Click **Push Further** for higher scrap "
-            "multipliers, or **Return to Albetri** to bank your loot before your battery hits 0.\n"
-            "• **`/workshop`** — Spend banked scrap to upgrade your **Power Cell**, **Chassis**, **Scanner**, and **Cargo Bay**.\n"
-            "• **`/stats [player]`** — Inspect your module levels, badges, and exact stats, or check another explorer's build.\n"
-            "• **`/leaderboard`** — View today's top scavengers."
+            f"• **20s Registration:** When a threat spawns, click **Join Fight** within {REGISTRATION_SECONDS}s to lock into the squad (threat HP scales with squad size).\n"
+            "• **Dynamic Waves:** Each wave shows one **Target Directive**. The next wave starts immediately once all registered operators type it (or when the max timer expires) — solo players flow continuously.\n"
+            "• **Speed = Damage:** Faster typing (WPM) deals more damage to the threat's HP.\n"
+            "• **Top 3 Bonus:** The **3 fastest** valid inputs each wave earn bonus XP (`+20 / +12 / +6 XP`) and extra damage.\n"
+            "• **Anti-Copy-Paste:** Manual typing is required; copied prompts are automatically rejected."
         ),
         inline=False,
     )
     embed.add_field(
-        name="Field Rules",
+        name="Victory Rewards & Progression",
         value=(
-            "• **Battery = Life:** If your battery reaches `0`, your unit shuts down and all unbanked scrap from that run is lost.\n"
-            "• **Daily Reset & Titles:** The `/leaderboard` resets every day at midnight, while your wallet, upgrades, and badges stay permanent. "
-            "Holding #1 in Daily Scrap, All-Time Scrap, or Max Distance grants a live server title role."
+            "• **Participation XP:** Every operator who lands at least 1 valid word receives base XP on defeat.\n"
+            "• **Most Words (MVP) & Last Hit:** Extra XP payouts for typing the most words and dealing the killing blow.\n"
+            "• **Daily Hooks:** Your first kill each day grants `+50% XP`, and consecutive daily kills build up to a `+25%` streak bonus.\n"
+            "• **Ranks & Live Titles:** Climb Clearance Tiers and claim live Discord roles for **Daily XP #1**, **All-Time XP #1**, and **Fastest WPM**."
         ),
         inline=False,
     )
-    embed.set_footer(text="All commands are restricted to this channel.")
+    embed.add_field(
+        name="Available Commands",
+        value=(
+            "• **`/leaderboard [scope]`** — View All-Time XP, Daily XP, or Fastest WPM rankings.\n"
+            "• **`/stats [player]`** — Inspect XP, Clearance Tier, streak, and combat records.\n"
+            "• **`/help`** — View this manual."
+        ),
+        inline=False,
+    )
+    embed.set_footer(text="Opt into Threat Alerts in the rules channel to be pinged when a threat spawns.")
     return embed
 
 
-@bot.tree.command(name="post_guide", description="Post the pinned Black Sand Expedition guide in #puzzle")
+@bot.tree.command(name="post_guide", description="[Admin] Post the pinned Threat Interception guide")
+@app_commands.default_permissions(administrator=True)
 @app_commands.checks.has_permissions(administrator=True)
 async def post_guide(interaction: discord.Interaction):
     if interaction.channel_id != PUZZLE_CHANNEL_ID:
@@ -755,7 +1296,7 @@ async def post_guide(interaction: discord.Interaction):
     await interaction.response.send_message("Game guide posted! Remember to pin it.", ephemeral=True)
 
 
-@bot.tree.command(name="help", description="View the Black Sand Expedition commands and rules")
+@bot.tree.command(name="help", description="View the Threat Interception rules and commands")
 async def help_command(interaction: discord.Interaction):
     if interaction.channel_id != PUZZLE_CHANNEL_ID:
         await interaction.response.send_message(
@@ -765,5 +1306,14 @@ async def help_command(interaction: discord.Interaction):
 
     await interaction.response.send_message(embed=build_game_guide_embed(), ephemeral=True)
 
+
+@bot.tree.command(name="clear", description="Bulk-delete recent messages in this channel (max 100)")
+@app_commands.describe(amount="Number of recent messages to delete (1–100)")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def clear(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 100] = 100):
+    await interaction.response.defer(ephemeral=True)
+    # Skips pinned messages (like your field manual) and ignores messages >14 days old
+    deleted = await interaction.channel.purge(limit=amount, check=lambda m: not m.pinned, bulk=True)
+    await interaction.followup.send(f"Cleared **{len(deleted)}** messages (pinned messages kept).", ephemeral=True)
 
 bot.run(BOT_TOKEN)

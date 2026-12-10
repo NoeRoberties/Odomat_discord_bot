@@ -1,0 +1,1 @@
+scp -i ssh-CASI-key.key bot.py dive_data.json ubuntu@129.151.241.54:~/casi-bot/ 
