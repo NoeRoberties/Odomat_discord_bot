@@ -1266,7 +1266,7 @@ async def stats(interaction: discord.Interaction, player: discord.Member | None 
 # ==========================================
 def build_game_guide_embed() -> discord.Embed:
     embed = discord.Embed(
-        title="How to Play — Boss Typing Game test",
+        title="How to Play — Boss Typing Game",
         description=(
             "A boss spawns randomly in this channel every **30–90 minutes**. "
             "Work together to drop its HP bar to `0` by typing the shown words — and race for bonus XP."
