@@ -47,8 +47,8 @@ for _label, _env_key, _style in [
         SELF_ROLES[_label] = (_role_id, _style)
 
 DATA_FILE = "combat_data.json"
-SPAWN_MIN_SECONDS = 30 * 60  # 30 minutes
-SPAWN_MAX_SECONDS = 90 * 60  # 90 minutes
+SPAWN_MIN_SECONDS = 5 * 60   # 5 minutes
+SPAWN_MAX_SECONDS = 10 * 60  # 10 minutes
 REGISTRATION_SECONDS = 20    # Time players have to click Join Fight
 TURN_TRANSITION_DELAY = 0.6  # Brief breath between early-finished prompts
 AFK_DROP_MISSES = 2          # Drop non-responding unit from wait list after 2 missed prompts
@@ -118,9 +118,9 @@ MOB_TIERS = {
         "round_seconds": 12,
         "max_rounds": 10,
         "idle_retreat_rounds": 3,
-        "consolation_xp": 15,
-        "top3_damage_xp": (45, 25, 12),
-        "last_hit_xp": 35,
+        "consolation_xp": 4,
+        "top3_damage_xp": (12, 7, 4),
+        "last_hit_xp": 8,
         "color": discord.Color.orange(),
         "words": [
             "albetri", "sand", "core", "drone", "pulse", "scrap", "vault",
@@ -139,9 +139,9 @@ MOB_TIERS = {
         "round_seconds": 14,
         "max_rounds": 12,
         "idle_retreat_rounds": 3,
-        "consolation_xp": 25,
-        "top3_damage_xp": (75, 45, 25),
-        "last_hit_xp": 55,
+        "consolation_xp": 6,
+        "top3_damage_xp": (20, 12, 6),
+        "last_hit_xp": 14,
         "color": discord.Color.red(),
         "words": [
             "black sand", "override", "purge core", "sandstorm", "automaton",
@@ -161,9 +161,9 @@ MOB_TIERS = {
         "round_seconds": 16,
         "max_rounds": 15,
         "idle_retreat_rounds": 3,
-        "consolation_xp": 40,
-        "top3_damage_xp": (120, 75, 40),
-        "last_hit_xp": 90,
+        "consolation_xp": 10,
+        "top3_damage_xp": (35, 22, 12),
+        "last_hit_xp": 25,
         "color": discord.Color.dark_purple(),
         "words": [
             "terminate protocol", "breach outer wall", "critical overload",
@@ -1268,7 +1268,7 @@ def build_game_guide_embed() -> discord.Embed:
     embed = discord.Embed(
         title="How to Play — Boss Typing Game",
         description=(
-            "A boss spawns randomly in this channel every **30–90 minutes**. "
+            "A boss spawns randomly in this channel every **5–10 minutes**. "
             "Work together to drop its HP bar to `0` by typing the shown words — and race for bonus XP."
         ),
         color=discord.Color.blurple(),
