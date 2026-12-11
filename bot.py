@@ -47,13 +47,13 @@ for _label, _env_key, _style in [
         SELF_ROLES[_label] = (_role_id, _style)
 
 DATA_FILE = "combat_data.json"
+LAST_FIGHT_FILE = "last_fight_msgs.json"
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 SPAWN_MIN_SECONDS = 5 * 60       # 5 minutes
 SPAWN_MAX_SECONDS = 10 * 60      # 10 minutes
 REGISTRATION_SECONDS = 20        # Time players have to click Join Fight
 TURN_TRANSITION_DELAY = 0.6      # Brief breath between early-finished prompts
 AFK_DROP_MISSES = 2              # Drop non-responding unit from wait list after 2 missed prompts
-EMPTY_ESCAPE_DELETE_SECONDS = 30 # Auto-delete 0-player escaped spawns to keep channel clean
 
 ZERO_WIDTH = "\u200b"
 
@@ -428,6 +428,20 @@ class PostFightView(discord.ui.View):
 # ==========================================
 # PERSISTENCE & LEADERBOARD TITLES
 # ==========================================
+def load_last_fight_msg_ids() -> list[int]:
+    try:
+        with open(LAST_FIGHT_FILE, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+            return [int(mid) for mid in raw] if isinstance(raw, list) else []
+    except (FileNotFoundError, json.JSONDecodeError, ValueError):
+        return []
+
+
+def save_last_fight_msg_ids(msg_ids: list[int]):
+    with open(LAST_FIGHT_FILE, "w", encoding="utf-8") as f:
+        json.dump(msg_ids, f)
+
+
 def load_combat_data() -> dict:
     try:
         with open(DATA_FILE, "r", encoding="utf-8") as f:
@@ -619,7 +633,7 @@ class MobEncounter:
         self.round_end_unix: int = 0
         self.round_hits: list[dict] = []
         self.round_submitted_ids: set[int] = set()
-        self.round_player_msgs: list[discord.Message] = []
+        self.encounter_msg_ids: list[int] = []
         self.round_completed_early: bool = False
         self.last_turn_damage: int = 0
         self.paste_blocked_count: int = 0
@@ -632,35 +646,17 @@ class MobEncounter:
         self.round_done_event = asyncio.Event()
         self.input_lock = asyncio.Lock()
 
+    def _track_msg(self, message: discord.Message):
+        if message.id not in self.encounter_msg_ids:
+            self.encounter_msg_ids.append(message.id)
+            save_last_fight_msg_ids(self.encounter_msg_ids)
+
     @staticmethod
     async def _react_safe(message: discord.Message, emoji: str):
         try:
             await message.add_reaction(emoji)
         except (discord.HTTPException, discord.Forbidden):
             pass
-
-    @staticmethod
-    async def _delete_safe(message: discord.Message | None, delay: float = 0.0):
-        if message is None:
-            return
-        if delay > 0:
-            await asyncio.sleep(delay)
-        try:
-            await message.delete()
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            pass
-
-    async def _cleanup_player_msgs(self, msgs: list[discord.Message]):
-        if not msgs:
-            return
-        if len(msgs) >= 2:
-            try:
-                await self.channel.delete_messages(msgs)
-                return
-            except (discord.HTTPException, discord.Forbidden, AttributeError):
-                pass
-        for msg in msgs:
-            await self._delete_safe(msg)
 
     async def _refresh_active_embed_safe(self):
         msg = self.active_msg
@@ -687,13 +683,16 @@ class MobEncounter:
         return choice
 
     async def handle_message(self, message: discord.Message):
-        if not self.active or not self.accepting_input:
+        if not self.active:
             return
         if message.author.bot or message.channel.id != self.channel.id:
             return
 
-        # Track player messages sent during the prompt so they are cleaned up when it ends
-        self.round_player_msgs.append(message)
+        # Keep player messages visible during/after this fight, and clear them when the next boss spawns
+        self._track_msg(message)
+
+        if not self.accepting_input:
+            return
 
         # Anti-copy-paste check
         if ZERO_WIDTH in message.content:
@@ -910,7 +909,9 @@ class MobEncounter:
         sprite_file, _ = get_boss_sprite(self.tier_key)
         if sprite_file is not None:
             kwargs["file"] = sprite_file
-        return await self.channel.send(**kwargs)
+        msg = await self.channel.send(**kwargs)
+        self._track_msg(msg)
+        return msg
 
     async def run(
         self,
@@ -945,7 +946,6 @@ class MobEncounter:
                         status_msg,
                         reason=f"No units registered during the {REGISTRATION_SECONDS}s interception window.",
                         clear_view=reg_view,
-                        auto_delete_after=EMPTY_ESCAPE_DELETE_SECONDS,
                     )
                     return
 
@@ -967,7 +967,6 @@ class MobEncounter:
                 self.current_word = self.pick_word()
                 self.round_hits = []
                 self.round_submitted_ids = set()
-                self.round_player_msgs = []
                 self.round_completed_early = False
                 self.paste_blocked_count = 0
                 self.round_done_event.clear()
@@ -1003,12 +1002,6 @@ class MobEncounter:
 
                 self.accepting_input = False
 
-                # Remove player-typed messages from this prompt so boss HP progression stays clean
-                msgs_to_clear = list(self.round_player_msgs)
-                self.round_player_msgs = []
-                if msgs_to_clear:
-                    asyncio.create_task(self._cleanup_player_msgs(msgs_to_clear))
-
                 if self.hp <= 0:
                     await self.finish_victory()
                     return
@@ -1037,7 +1030,6 @@ class MobEncounter:
                         await self.finish_retreat(
                             status_msg,
                             reason="No operator response.",
-                            auto_delete_after=EMPTY_ESCAPE_DELETE_SECONDS if not self.participants else 0,
                         )
                         return
 
@@ -1054,7 +1046,6 @@ class MobEncounter:
         status_msg: discord.Message | None,
         reason: str,
         clear_view: discord.ui.View | None = None,
-        auto_delete_after: int = 0,
     ):
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
         embed = discord.Embed(
@@ -1070,25 +1061,15 @@ class MobEncounter:
         sprite_url = get_boss_sprite_url(self.tier_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
-        footer_text = (
-            f"CASI sensors returning to standby • Auto-clearing in {auto_delete_after}s"
-            if auto_delete_after > 0
-            else "CASI sensors returning to standby."
-        )
-        embed.set_footer(text=footer_text)
+        embed.set_footer(text="CASI sensors returning to standby • Cleared on next boss spawn.")
 
-        final_msg: discord.Message | None = None
         if status_msg and not self.participants:
             try:
                 await status_msg.edit(embed=embed, view=clear_view)
-                final_msg = status_msg
+                return
             except discord.HTTPException:
-                final_msg = await self._send_with_sprite(embed=embed)
-        else:
-            final_msg = await self._send_with_sprite(embed=embed)
-
-        if auto_delete_after > 0 and final_msg is not None:
-            asyncio.create_task(self._delete_safe(final_msg, delay=auto_delete_after))
+                pass
+        await self._send_with_sprite(embed=embed)
 
     async def finish_victory(self):
         data = load_combat_data()
@@ -1249,6 +1230,27 @@ class GameBot(commands.Bot):
         self.active_encounter: MobEncounter | None = None
         self.encounter_lock = asyncio.Lock()
         self.spawner_task: asyncio.Task | None = None
+        self.previous_fight_msg_ids: list[int] = load_last_fight_msg_ids()
+
+    @staticmethod
+    async def _clear_fight_messages(channel: discord.TextChannel, msg_ids: list[int]):
+        if not msg_ids:
+            return
+        # Deduplicate while preserving order
+        unique_ids = list(dict.fromkeys(msg_ids))
+        for i in range(0, len(unique_ids), 100):
+            chunk = unique_ids[i : i + 100]
+            if len(chunk) >= 2:
+                try:
+                    await channel.delete_messages([discord.Object(id=mid) for mid in chunk])
+                    continue
+                except (discord.HTTPException, discord.Forbidden, AttributeError):
+                    pass
+            for mid in chunk:
+                try:
+                    await channel.get_partial_message(mid).delete()
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                    pass
 
     async def setup_hook(self):
         self.add_view(RoleView())
@@ -1280,12 +1282,20 @@ class GameBot(commands.Bot):
             if self.active_encounter and self.active_encounter.active:
                 return False, "A threat encounter is already active in this channel."
 
+            # Clear the entire previous fight right as a new boss spawns
+            old_ids = list(self.previous_fight_msg_ids)
+            self.previous_fight_msg_ids = []
+            save_last_fight_msg_ids([])
+
             chosen_tier = tier_key or pick_random_tier()
             encounter = MobEncounter(channel, chosen_tier)
             self.active_encounter = encounter
+            self.previous_fight_msg_ids = encounter.encounter_msg_ids
 
         async def _runner():
             try:
+                if old_ids:
+                    await self._clear_fight_messages(channel, old_ids)
                 await encounter.run(skip_countdown=skip_countdown, initiator=initiator)
             finally:
                 if self.active_encounter is encounter:
