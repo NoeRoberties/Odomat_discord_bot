@@ -12,11 +12,11 @@ MODULES_DIR = os.path.join(config.ASSETS_DIR, "module_drawings")
 AVATAR_SCALE = 4  # 74x71 -> 296x284 crisp nearest-neighbor pixel art
 
 DEFAULT_EQUIPPED = {
-    "leg": "leg1",
-    "left": "left1",
-    "right": "right1",
+    "leg": "legDefault",
+    "left": "leftDefault",
+    "right": "rightDefault",
 }
-STARTER_MODULES = ["leg1", "left1", "right1"]
+STARTER_MODULES = ["legDefault", "leftDefault", "rightDefault"]
 
 RARITY_META = {
     "starter": {
@@ -56,10 +56,14 @@ RARITY_META = {
     },
 }
 
-# Full catalog of all 21 module sprites in assets/module_drawings/
+# Full catalog of all 24 module sprites in assets/module_drawings/ (3 defaults + 21 unlockable)
 MODULES: dict[str, dict] = {
+    # --- Starter Defaults ---
+    "legDefault": {"name": "Standard Legs", "slot": "leg", "rarity": "starter"},
+    "leftDefault": {"name": "Standard Left Arm", "slot": "left", "rarity": "starter"},
+    "rightDefault": {"name": "Standard Right Arm", "slot": "right", "rarity": "starter"},
     # --- Legs ---
-    "leg1": {"name": "Crawler Treads", "slot": "leg", "rarity": "starter"},
+    "leg1": {"name": "Crawler Treads", "slot": "leg", "rarity": "rare"},
     "leg2": {"name": "Plasma Thruster", "slot": "leg", "rarity": "legendary"},
     "leg3": {"name": "Strider Legs", "slot": "leg", "rarity": "common"},
     "leg4": {"name": "Booster Greaves", "slot": "leg", "rarity": "rare"},
@@ -67,7 +71,7 @@ MODULES: dict[str, dict] = {
     "leg6": {"name": "Titan Boots", "slot": "leg", "rarity": "rare"},
     "leg7": {"name": "Sand Flippers", "slot": "leg", "rarity": "common"},
     # --- Left Arm ---
-    "left1": {"name": "Utility Claw", "slot": "left", "rarity": "starter"},
+    "left1": {"name": "Utility Claw", "slot": "left", "rarity": "common"},
     "left2": {"name": "Plasma Cannon", "slot": "left", "rarity": "epic"},
     "left3": {"name": "Heavy Pincer", "slot": "left", "rarity": "common"},
     "left4": {"name": "Plasma Blade", "slot": "left", "rarity": "legendary"},
@@ -75,7 +79,7 @@ MODULES: dict[str, dict] = {
     "left6": {"name": "Rotary Minigun", "slot": "left", "rarity": "epic"},
     "left7": {"name": "Power Fist", "slot": "left", "rarity": "rare"},
     # --- Right Arm ---
-    "right1": {"name": "Mining Drill", "slot": "right", "rarity": "starter"},
+    "right1": {"name": "Mining Drill", "slot": "right", "rarity": "common"},
     "right2": {"name": "Holo-Shield", "slot": "right", "rarity": "legendary"},
     "right3": {"name": "Vibro-Blade", "slot": "right", "rarity": "rare"},
     "right4": {"name": "Arc Whip", "slot": "right", "rarity": "epic"},
