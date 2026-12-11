@@ -27,9 +27,7 @@ def register_commands(bot):
         embed = discord.Embed(
             title=f"👋 Welcome to {member.guild.name}",
             description=(
-                f"Hey {member.mention}, glad you made it.\n\n"
-                "📜 Check out the rules channel to get oriented.\n"
-                "🔔 Grab your ping roles so you don't miss devlogs, playtests, or threat alerts."
+                f"Hey {member.mention}, glad you made it."
             ),
             color=discord.Color.blurple(),
         )
@@ -39,68 +37,7 @@ def register_commands(bot):
         await channel.send(embed=embed)
 
     # ==========================================
-    # 2. STYLED RULES EMBED COMMAND
-    # ==========================================
-    @bot.tree.command(name="post_rules", description="Post the styled server rules embed")
-    @app_commands.default_permissions(administrator=True)
-    @app_commands.checks.has_permissions(administrator=True)
-    async def post_rules(interaction: discord.Interaction):
-        if interaction.channel_id != config.RULES_CHANNEL_ID:
-            await interaction.response.send_message(
-                f"This command can only be used in <#{config.RULES_CHANNEL_ID}>.",
-                ephemeral=True,
-            )
-            return
-
-        embed = discord.Embed(
-            title="📜 Server Rules",
-            description="Welcome to the community. Follow these to keep things fun for everyone:",
-            color=discord.Color.gold(),
-        )
-        embed.add_field(
-            name="1. 🤝 Be Respectful",
-            value="No harassment, hate speech, or personal attacks.",
-            inline=False,
-        )
-        embed.add_field(
-            name="2. 📌 Keep Channels On-Topic",
-            value="Post bug reports and suggestions in their dedicated channels.",
-            inline=False,
-        )
-        embed.add_field(
-            name="3. 🚫 No Spam or Self-Promo",
-            value="Don't drop unsolicited links or Discord invites.",
-            inline=False,
-        )
-        embed.set_footer(text="Follow Discord's Terms of Service and Community Guidelines.")
-
-        await interaction.channel.send(embed=embed)
-        await interaction.response.send_message("Rules posted!", ephemeral=True)
-
-    # ==========================================
-    # 3. BUTTON-BASED ROLE MENU COMMAND
-    # ==========================================
-    @bot.tree.command(name="post_roles", description="Post the self-assignable role menu")
-    @app_commands.default_permissions(administrator=True)
-    @app_commands.checks.has_permissions(administrator=True)
-    async def post_roles(interaction: discord.Interaction):
-        if interaction.channel_id != config.RULES_CHANNEL_ID:
-            await interaction.response.send_message(
-                f"This command can only be used in <#{config.RULES_CHANNEL_ID}>.",
-                ephemeral=True,
-            )
-            return
-
-        embed = discord.Embed(
-            title="🔔 Choose Your Roles",
-            description="Click a button below to toggle your notification roles.",
-            color=discord.Color.teal(),
-        )
-        await interaction.channel.send(embed=embed, view=RoleView())
-        await interaction.response.send_message("Role menu posted!", ephemeral=True)
-
-    # ==========================================
-    # 4. THREAT INTERCEPTION COMMANDS
+    # 2. THREAT INTERCEPTION COMMANDS
     # ==========================================
     @bot.tree.command(
         name="spawn_mob",
@@ -199,7 +136,7 @@ def register_commands(bot):
         await interaction.response.send_message(embed=embed)
 
     # ==========================================
-    # 5. GAME GUIDE, HELP & MODERATION COMMANDS
+    # 3. GAME GUIDE, HELP & MODERATION COMMANDS
     # ==========================================
     @bot.tree.command(name="post_guide", description="[Admin] Post the pinned Threat Interception guide")
     @app_commands.default_permissions(administrator=True)
