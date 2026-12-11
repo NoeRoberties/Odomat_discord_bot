@@ -250,7 +250,7 @@ class MobEncounter:
         status_line = (
             "⚔️ Registration closed — combat engaged."
             if closed
-            else f"Click **Join Fight** to deploy. Combat starts <t:{end_ts}:R> (`{config.REGISTRATION_SECONDS}s` window)."
+            else f"Click **Join Fight** to deploy. Combat starts <t:{end_ts}:R>."
         )
         if not closed:
             embed = discord.Embed(
