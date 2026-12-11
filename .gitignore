@@ -1,5 +1,4 @@
 .env
-dive_data.json
 combat_data.json
 last_fight_msgs.json
 GEMINI.md

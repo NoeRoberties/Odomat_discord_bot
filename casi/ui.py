@@ -10,6 +10,7 @@ from casi.avatar import (
     available_xp,
     build_chest_menu_embed,
     get_equipped,
+    get_equipped_colors,
     get_owned_modules,
     render_avatar_file,
 )
@@ -170,6 +171,7 @@ def build_stats_embed(
     avail = available_xp(p)
     owned_count = len(get_owned_modules(p))
     equipped = get_equipped(p)
+    colors = get_equipped_colors(p)
     rank_title, next_thresh, next_title, cur_thresh = config.get_rank_info(xp)
 
     if next_thresh is not None:
@@ -184,7 +186,7 @@ def build_stats_embed(
     cur_streak = effective_streak(p)
     streak_pct = min(25, max(0, (cur_streak - 1) * 5))
 
-    avatar_file, avatar_url = render_avatar_file(equipped, prefix="stats")
+    avatar_file, avatar_url = render_avatar_file(equipped, colors, prefix="stats")
 
     embed = discord.Embed(
         title=f"🤖 Operator Diagnostics — {target.display_name}",
@@ -254,7 +256,7 @@ def build_game_guide_embed() -> discord.Embed:
             "• **Participation XP:** Everyone who lands at least 1 valid word gets base XP when the threat is defeated.\n"
             "• **Top Damage & First Hit:** Bonus XP for the 3 players dealing the most damage and for the one landing the first hit.\n"
             "• **Daily Bonuses:** **+50% XP** on your first fight each day, plus up to **+25% XP** for playing on consecutive days.\n"
-            "• **Module Chests & Robot Avatar:** Spend your earned XP on `/chest` to unlock Common, Rare, Epic, and Legendary robot parts (spending never lowers your leaderboard rank!), equip them in `/garage`, and flex your custom robot in any channel with `/avatar`.\n"
+            "• **Module Chests, Paint & Avatar:** Spend earned XP on `/chest` to unlock robot parts and in `/garage` (**Paint Shop**) to buy pastel body paints and custom energy/visor colors (spending never lowers your leaderboard rank!). Flex your custom robot in any channel with `/avatar`.\n"
             "• **Ranks & Live Roles:** Earn XP to rank up and compete for live roles (**Daily XP #1**, **All-Time XP #1**, **Most Damage #1**)."
         ),
         inline=False,
@@ -264,7 +266,7 @@ def build_game_guide_embed() -> discord.Embed:
         value=(
             "• **`/avatar [player]`** — Show off your custom robot avatar in **any channel**.\n"
             "• **`/chest`** — Spend earned XP to open module chests.\n"
-            "• **`/garage`** — Equip unlocked arms and legs onto your robot.\n"
+            "• **`/garage`** — Equip unlocked modules and buy/equip custom body & energy colors.\n"
             "• **`/leaderboard [scope]`** — View All-Time XP, Daily XP, or Most Damage rankings.\n"
             "• **`/stats [player]`** — Check XP, rank, daily streak, and personal records.\n"
             "• **`/help`** — Show this guide."

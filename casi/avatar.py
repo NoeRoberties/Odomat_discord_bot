@@ -1,3 +1,4 @@
+import colorsys
 from io import BytesIO
 import os
 import random
@@ -17,6 +18,51 @@ DEFAULT_EQUIPPED = {
     "right": "rightDefault",
 }
 STARTER_MODULES = ["legDefault", "leftDefault", "rightDefault"]
+
+DEFAULT_COLORS = {
+    "body": "white",
+    "energy": "pink",
+}
+
+# 16 Body / Chassis Paints (default white + pastel palette + prestige finishes)
+BODY_COLORS: dict[str, dict] = {
+    "white":             {"name": "Immaculate White", "rgb": None,            "cost": 0,   "emoji": "⬜"},
+    "pastel_blue":       {"name": "Sky Pastel",       "rgb": (197, 224, 255), "cost": 40,  "emoji": "🩵"},
+    "pastel_mint":       {"name": "Mint Foam",        "rgb": (194, 245, 227), "cost": 40,  "emoji": "🟢"},
+    "pastel_peach":      {"name": "Soft Peach",       "rgb": (255, 216, 194), "cost": 40,  "emoji": "🍑"},
+    "pastel_lavender":   {"name": "Soft Lavender",    "rgb": (223, 208, 255), "cost": 40,  "emoji": "🪻"},
+    "pastel_rose":       {"name": "Blush Rose",       "rgb": (255, 208, 226), "cost": 40,  "emoji": "🌸"},
+    "pastel_butter":     {"name": "Butter Cream",     "rgb": (255, 242, 189), "cost": 40,  "emoji": "💛"},
+    "pastel_aqua":       {"name": "Glacier Aqua",     "rgb": (188, 238, 245), "cost": 50,  "emoji": "🧊"},
+    "pastel_sage":       {"name": "Desert Sage",      "rgb": (211, 232, 200), "cost": 50,  "emoji": "🌿"},
+    "pastel_coral":      {"name": "Pastel Coral",     "rgb": (255, 196, 188), "cost": 50,  "emoji": "🪸"},
+    "pastel_lilac":      {"name": "Dusty Lilac",      "rgb": (232, 200, 245), "cost": 50,  "emoji": "🟣"},
+    "pastel_periwinkle": {"name": "Periwinkle Mist",  "rgb": (204, 212, 255), "cost": 50,  "emoji": "💙"},
+    "pastel_apricot":    {"name": "Warm Apricot",     "rgb": (255, 228, 184), "cost": 50,  "emoji": "🧡"},
+    "pastel_sand":       {"name": "Albetri Sand",     "rgb": (236, 220, 196), "cost": 60,  "emoji": "🏜️"},
+    "champagne_gold":    {"name": "Champagne Gold",   "rgb": (245, 223, 160), "cost": 100, "emoji": "✨"},
+    "stealth_slate":     {"name": "Stealth Slate",    "rgb": (124, 132, 150), "cost": 120, "emoji": "⬛"},
+}
+
+# 16 Energy / Visor Glow Colors (recolors visor, chest emblem & plasma modules)
+ENERGY_COLORS: dict[str, dict] = {
+    "pink":    {"name": "Albetri Pink",    "rgb": None,            "cost": 0,   "emoji": "🩷"},
+    "cyan":    {"name": "Electric Cyan",   "rgb": (0, 229, 255),   "cost": 40,  "emoji": "🩵"},
+    "crimson": {"name": "Crimson Laser",   "rgb": (255, 41, 71),   "cost": 40,  "emoji": "🔴"},
+    "amber":   {"name": "Solar Amber",     "rgb": (255, 174, 0),   "cost": 40,  "emoji": "🟠"},
+    "emerald": {"name": "Neon Emerald",    "rgb": (24, 232, 120),  "cost": 40,  "emoji": "🟢"},
+    "cobalt":  {"name": "Cobalt Pulse",    "rgb": (46, 107, 255),  "cost": 40,  "emoji": "🔵"},
+    "lime":    {"name": "Acid Lime",       "rgb": (168, 255, 26),  "cost": 40,  "emoji": "🍏"},
+    "orange":  {"name": "Plasma Orange",   "rgb": (255, 98, 20),   "cost": 40,  "emoji": "🔥"},
+    "violet":  {"name": "Ultraviolet",     "rgb": (143, 56, 255),  "cost": 50,  "emoji": "🟣"},
+    "aqua":    {"name": "Mint Core",       "rgb": (56, 232, 198),  "cost": 50,  "emoji": "💠"},
+    "coral":   {"name": "Hot Coral",       "rgb": (255, 79, 123),  "cost": 50,  "emoji": "🌺"},
+    "ice":     {"name": "Glacier Blue",    "rgb": (120, 200, 255), "cost": 50,  "emoji": "❄️"},
+    "magenta": {"name": "Cyber Rose",      "rgb": (255, 31, 169),  "cost": 50,  "emoji": "💖"},
+    "ruby":    {"name": "Deep Ruby",       "rgb": (214, 26, 60),   "cost": 60,  "emoji": "♦️"},
+    "gold":    {"name": "Radiant Gold",    "rgb": (255, 225, 74),  "cost": 80,  "emoji": "⚡"},
+    "white":   {"name": "Pure White Core", "rgb": (240, 245, 255), "cost": 100, "emoji": "⚪"},
+}
 
 RARITY_META = {
     "starter": {
@@ -111,7 +157,7 @@ CHEST_TYPES = {
 
 
 # ==========================================
-# PLAYER AVATAR HELPERS
+# PLAYER AVATAR & COLOR HELPERS
 # ==========================================
 def available_xp(player: dict | None) -> int:
     if not player:
@@ -123,7 +169,6 @@ def get_module_inventory(player: dict | None) -> dict[str, int]:
     """Return dict of module_id -> owned quantity (always includes starter defaults)."""
     inv: dict[str, int] = {mid: 1 for mid in STARTER_MODULES}
     if player:
-        # Backward compatibility with owned_modules list
         for mid in player.get("owned_modules", []):
             if mid in MODULES and mid not in inv:
                 inv[mid] = 1
@@ -150,6 +195,32 @@ def get_equipped(player: dict | None) -> dict[str, str]:
     return equipped
 
 
+def get_owned_colors(player: dict | None) -> dict[str, list[str]]:
+    owned_body = [DEFAULT_COLORS["body"]]
+    owned_energy = [DEFAULT_COLORS["energy"]]
+    if player:
+        raw = player.get("owned_colors", {})
+        for cid in raw.get("body", []):
+            if cid in BODY_COLORS and cid not in owned_body:
+                owned_body.append(cid)
+        for cid in raw.get("energy", []):
+            if cid in ENERGY_COLORS and cid not in owned_energy:
+                owned_energy.append(cid)
+    return {"body": owned_body, "energy": owned_energy}
+
+
+def get_equipped_colors(player: dict | None) -> dict[str, str]:
+    owned = get_owned_colors(player)
+    raw = player.get("equipped_colors", {}) if player else {}
+    body = raw.get("body", DEFAULT_COLORS["body"])
+    energy = raw.get("energy", DEFAULT_COLORS["energy"])
+    if body not in owned["body"]:
+        body = DEFAULT_COLORS["body"]
+    if energy not in owned["energy"]:
+        energy = DEFAULT_COLORS["energy"]
+    return {"body": body, "energy": energy}
+
+
 def highest_equipped_rarity(equipped: dict[str, str]) -> str:
     best = "starter"
     best_order = -1
@@ -174,10 +245,68 @@ def roll_chest_module(chest_key: str) -> str:
 
 
 # ==========================================
-# PIXEL-ART LAYER COMPOSITOR
+# PIXEL-ART LAYER COMPOSITOR & RECOLORING
 # ==========================================
-def render_avatar_file(equipped: dict[str, str], prefix: str = "avatar") -> tuple[discord.File, str]:
-    """Composite torso + equipped leg/left/right sprites and upscale 4x with nearest-neighbor."""
+def apply_color_palette(
+    img: Image.Image,
+    body_color_id: str = "white",
+    energy_color_id: str = "pink",
+) -> Image.Image:
+    """Dynamically recolor white/light-gray armor plates and pink-purple energy glow."""
+    body_rgb = BODY_COLORS.get(body_color_id, BODY_COLORS["white"])["rgb"]
+    energy_rgb = ENERGY_COLORS.get(energy_color_id, ENERGY_COLORS["pink"])["rgb"]
+    if body_rgb is None and energy_rgb is None:
+        return img
+
+    out = img.copy()
+    px = out.load()
+    w, h = out.size
+
+    eh = es = ev = 0.0
+    if energy_rgb is not None:
+        eh, es, ev = colorsys.rgb_to_hsv(
+            energy_rgb[0] / 255.0, energy_rgb[1] / 255.0, energy_rgb[2] / 255.0
+        )
+    br = bg = bb = 1.0
+    if body_rgb is not None:
+        br, bg, bb = body_rgb[0] / 255.0, body_rgb[1] / 255.0, body_rgb[2] / 255.0
+
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            hue, sat, val = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+            is_energy = (0.74 <= hue <= 0.97) and (sat >= 0.14)
+            if is_energy:
+                if energy_rgb is not None:
+                    if es < 0.08:
+                        new_v = min(1.0, 0.55 + 0.45 * val)
+                        nr, ng, nb = colorsys.hsv_to_rgb(eh, es * sat, new_v)
+                    else:
+                        new_s = min(1.0, sat * (es / 0.85))
+                        new_v = min(1.0, val * (0.45 + 0.55 * ev))
+                        nr, ng, nb = colorsys.hsv_to_rgb(eh, new_s, new_v)
+                    px[x, y] = (round(nr * 255), round(ng * 255), round(nb * 255), a)
+            elif body_rgb is not None and sat < 0.14:
+                lum = 0.299 * r + 0.587 * g + 0.114 * b
+                if lum > 115:
+                    t = min(1.0, (lum - 115.0) / 45.0)
+                    px[x, y] = (
+                        round(r + (r * br - r) * t),
+                        round(g + (g * bg - g) * t),
+                        round(b + (b * bb - b) * t),
+                        a,
+                    )
+    return out
+
+
+def render_avatar_file(
+    equipped: dict[str, str],
+    colors: dict[str, str] | None = None,
+    prefix: str = "avatar",
+) -> tuple[discord.File, str]:
+    """Composite torso + equipped modules, apply paint colors, and upscale 4x nearest-neighbor."""
     torso_path = os.path.join(MODULES_DIR, "torso.png")
     torso = Image.open(torso_path).convert("RGBA")
     w, h = torso.size
@@ -185,6 +314,8 @@ def render_avatar_file(equipped: dict[str, str], prefix: str = "avatar") -> tupl
     leg_id = equipped["leg"]
     left_id = equipped["left"]
     right_id = equipped["right"]
+    body_cid = (colors or DEFAULT_COLORS).get("body", DEFAULT_COLORS["body"])
+    energy_cid = (colors or DEFAULT_COLORS).get("energy", DEFAULT_COLORS["energy"])
 
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     for fname in (f"{leg_id}.png", "torso.png", f"{left_id}.png", f"{right_id}.png"):
@@ -193,14 +324,14 @@ def render_avatar_file(equipped: dict[str, str], prefix: str = "avatar") -> tupl
             layer = Image.open(layer_path).convert("RGBA")
             canvas = Image.alpha_composite(canvas, layer)
 
-    # Upscale cleanly without blurring pixel edges
-    upscaled = canvas.resize((w * AVATAR_SCALE, h * AVATAR_SCALE), Image.Resampling.NEAREST)
+    painted = apply_color_palette(canvas, body_cid, energy_cid)
+    upscaled = painted.resize((w * AVATAR_SCALE, h * AVATAR_SCALE), Image.Resampling.NEAREST)
     buf = BytesIO()
     upscaled.save(buf, format="PNG", optimize=True)
     buf.seek(0)
 
-    # Unique filename per loadout avoids Discord CDN showing stale cached embeds on edit
-    filename = f"{prefix}_{leg_id}_{left_id}_{right_id}.png"
+    # Unique filename per loadout+color prevents Discord CDN showing stale cached embeds on edit
+    filename = f"{prefix}_{leg_id}_{left_id}_{right_id}_{body_cid}_{energy_cid}.png"
     return discord.File(buf, filename=filename), f"attachment://{filename}"
 
 
@@ -212,12 +343,13 @@ def build_avatar_embed(
     player: dict | None,
 ) -> tuple[discord.Embed, discord.File]:
     equipped = get_equipped(player)
+    colors = get_equipped_colors(player)
     owned = get_owned_modules(player)
     best_rarity = highest_equipped_rarity(equipped)
     xp = player.get("xp", 0) if player else 0
     rank_title, _, _, _ = config.get_rank_info(xp)
 
-    file, img_url = render_avatar_file(equipped)
+    file, img_url = render_avatar_file(equipped, colors)
 
     slot_lines = []
     for slot in ("left", "right", "leg"):
@@ -228,9 +360,16 @@ def build_avatar_embed(
             f"**{SLOT_LABELS[slot]}:** {rmeta['emoji']} {mod['name']} `[{rmeta['tag']}]`"
         )
 
+    b_info = BODY_COLORS[colors["body"]]
+    e_info = ENERGY_COLORS[colors["energy"]]
+    paint_line = (
+        f"**Paint:** {b_info['emoji']} {b_info['name']} • "
+        f"{e_info['emoji']} {e_info['name']}"
+    )
+
     embed = discord.Embed(
         title=f"🤖 {target.display_name}'s Unit",
-        description=f"**Clearance:** `{rank_title}`\n\n" + "\n".join(slot_lines),
+        description=f"**Clearance:** `{rank_title}`\n\n" + "\n".join(slot_lines) + f"\n{paint_line}",
         color=RARITY_META[best_rarity]["color"],
     )
     embed.set_image(url=img_url)
@@ -272,13 +411,49 @@ def build_chest_menu_embed(user: discord.abc.User, player: dict | None) -> disco
 def build_garage_embed(
     user: discord.abc.User,
     player: dict | None,
+    tab: str = "modules",
+    preview_colors: dict[str, str] | None = None,
 ) -> tuple[discord.Embed, discord.File]:
     equipped = get_equipped(player)
     owned = get_owned_modules(player)
+    eq_colors = get_equipped_colors(player)
+    owned_colors = get_owned_colors(player)
+    shown_colors = preview_colors or eq_colors
     best_rarity = highest_equipped_rarity(equipped)
     avail = available_xp(player)
 
-    file, img_url = render_avatar_file(equipped, prefix="garage")
+    file, img_url = render_avatar_file(equipped, shown_colors, prefix="garage")
+
+    if tab == "paint":
+        b_id = shown_colors["body"]
+        e_id = shown_colors["energy"]
+        b_info = BODY_COLORS[b_id]
+        e_info = ENERGY_COLORS[e_id]
+        b_owned = b_id in owned_colors["body"]
+        e_owned = e_id in owned_colors["energy"]
+
+        b_status = "`OWNED`" if b_owned else f"`PREVIEW — {b_info['cost']} XP`"
+        e_status = "`OWNED`" if e_owned else f"`PREVIEW — {e_info['cost']} XP`"
+
+        embed = discord.Embed(
+            title=f"🎨 Paint Shop — {user.display_name}",
+            description=(
+                "Pick any pastel **Body Paint** or glowing **Energy Color** below to preview it live on your robot.\n\n"
+                f"**Body Paint:** {b_info['emoji']} {b_info['name']} {b_status}\n"
+                f"**Energy / Visor:** {e_info['emoji']} {e_info['name']} {e_status}\n\n"
+                f"**Available XP:** `{avail:,} XP`"
+            ),
+            color=discord.Color.teal(),
+        )
+        embed.set_image(url=img_url)
+        embed.set_footer(
+            text=(
+                f"Body Colors: {len(owned_colors['body'])}/{len(BODY_COLORS)} • "
+                f"Energy Colors: {len(owned_colors['energy'])}/{len(ENERGY_COLORS)} • "
+                "Spending XP never lowers leaderboard rank"
+            )
+        )
+        return embed, file
 
     slot_lines = []
     for slot in ("left", "right", "leg"):
@@ -289,10 +464,16 @@ def build_garage_embed(
             f"**{SLOT_LABELS[slot]}:** {rmeta['emoji']} {mod['name']} `[{rmeta['tag']}]`"
         )
 
+    b_info = BODY_COLORS[eq_colors["body"]]
+    e_info = ENERGY_COLORS[eq_colors["energy"]]
+    slot_lines.append(
+        f"**Paint:** {b_info['emoji']} {b_info['name']} • {e_info['emoji']} {e_info['name']}"
+    )
+
     embed = discord.Embed(
         title=f"🔧 Unit Garage — {user.display_name}",
         description=(
-            "Select unlocked modules below to customize your robot.\n\n"
+            "Select unlocked modules below, or switch to **Paint Shop** to customize colors.\n\n"
             + "\n".join(slot_lines)
         ),
         color=RARITY_META[best_rarity]["color"],
@@ -345,7 +526,6 @@ class ChestView(discord.ui.View):
             btn.callback = _open_cb
             self.add_item(btn)
 
-        # Quick 1-click Equip button when a new unequipped module just dropped
         if self.last_dropped_id and self.last_dropped_id in MODULES:
             mod = MODULES[self.last_dropped_id]
             already_equipped = equipped.get(mod["slot"]) == self.last_dropped_id
@@ -416,10 +596,11 @@ class ChestView(discord.ui.View):
 
         save_combat_data(data)
 
-        # Preview the player's robot wearing the dropped module!
+        # Preview the player's robot (with their paint colors) wearing the dropped module!
         preview_eq = get_equipped(player)
         preview_eq[mod["slot"]] = dropped_id
-        preview_file, preview_url = render_avatar_file(preview_eq, prefix="drop")
+        colors = get_equipped_colors(player)
+        preview_file, preview_url = render_avatar_file(preview_eq, colors, prefix="drop")
 
         new_avail = available_xp(player)
         embed = discord.Embed(
@@ -442,16 +623,63 @@ class ChestView(discord.ui.View):
 
 
 class GarageView(discord.ui.View):
-    def __init__(self, user_id: int, user_name: str):
+    def __init__(self, user_id: int, user_name: str, tab: str = "modules"):
         super().__init__(timeout=180)
         self.user_id = user_id
         self.user_name = user_name
-        self._rebuild_selects()
+        self.tab = tab
+        data = load_combat_data()
+        self.preview_colors = get_equipped_colors(data.get(str(user_id)))
+        self._rebuild()
 
-    def _rebuild_selects(self):
+    def _rebuild(self):
         self.clear_items()
         data = load_combat_data()
         player = data.get(str(self.user_id))
+
+        if self.tab == "paint":
+            self._build_paint_controls(player)
+        else:
+            self._build_module_controls(player)
+
+        # Row 3: Modules / Paint Shop tab switcher
+        mod_btn = discord.ui.Button(
+            label="Modules",
+            emoji="🔧",
+            style=discord.ButtonStyle.primary if self.tab == "modules" else discord.ButtonStyle.secondary,
+            disabled=(self.tab == "modules"),
+            row=3,
+        )
+        paint_btn = discord.ui.Button(
+            label="Paint Shop",
+            emoji="🎨",
+            style=discord.ButtonStyle.primary if self.tab == "paint" else discord.ButtonStyle.secondary,
+            disabled=(self.tab == "paint"),
+            row=3,
+        )
+
+        async def _switch_tab(interaction: discord.Interaction, target_tab: str):
+            if interaction.user.id != self.user_id:
+                await interaction.response.send_message(
+                    "Open your own garage with `/garage`.", ephemeral=True
+                )
+                return
+            self.tab = target_tab
+            d = load_combat_data()
+            p = d.get(str(self.user_id))
+            self.preview_colors = get_equipped_colors(p)
+            self._rebuild()
+            embed, file = build_garage_embed(
+                interaction.user, p, tab=self.tab, preview_colors=self.preview_colors
+            )
+            await interaction.response.edit_message(embed=embed, attachments=[file], view=self)
+
+        mod_btn.callback = lambda i: _switch_tab(i, "modules")
+        paint_btn.callback = lambda i: _switch_tab(i, "paint")
+        self.add_item(mod_btn)
+        self.add_item(paint_btn)
+
+    def _build_module_controls(self, player: dict | None):
         inv = get_module_inventory(player)
         owned = list(inv.keys())
         equipped = get_equipped(player)
@@ -500,11 +728,170 @@ class GarageView(discord.ui.View):
                 p["equipped"] = eq
                 save_combat_data(d)
 
-                self._rebuild_selects()
-                embed, file = build_garage_embed(interaction.user, p)
+                self._rebuild()
+                embed, file = build_garage_embed(interaction.user, p, tab="modules")
                 await interaction.response.edit_message(
                     embed=embed, attachments=[file], view=self
                 )
 
             select.callback = _select_cb
             self.add_item(select)
+
+    def _build_paint_controls(self, player: dict | None):
+        owned_colors = get_owned_colors(player)
+        avail = available_xp(player)
+
+        # Row 0: Body Paint Select | Row 1: Energy Color Select
+        for row_idx, (zone, catalog, placeholder) in enumerate(
+            (
+                ("body", BODY_COLORS, "Choose Body Paint (Pastels & Finishes)..."),
+                ("energy", ENERGY_COLORS, "Choose Energy / Visor Color..."),
+            )
+        ):
+            options = []
+            for cid, cinfo in catalog.items():
+                is_owned = cid in owned_colors[zone]
+                desc = "Owned" if is_owned else f"Buy for {cinfo['cost']} XP"
+                options.append(
+                    discord.SelectOption(
+                        label=cinfo["name"],
+                        value=cid,
+                        description=desc,
+                        emoji=cinfo["emoji"],
+                        default=(self.preview_colors[zone] == cid),
+                    )
+                )
+
+            select = discord.ui.Select(
+                placeholder=placeholder,
+                options=options,
+                row=row_idx,
+            )
+
+            async def _color_cb(interaction: discord.Interaction, z=zone, sel=select):
+                if interaction.user.id != self.user_id:
+                    await interaction.response.send_message(
+                        "Open your own garage with `/garage`.", ephemeral=True
+                    )
+                    return
+                chosen_cid = sel.values[0]
+                d = load_combat_data()
+                p = get_player(d, self.user_id, self.user_name)
+                oc = get_owned_colors(p)
+
+                self.preview_colors[z] = chosen_cid
+                # If already owned, equip & persist immediately!
+                if chosen_cid in oc[z]:
+                    ec = get_equipped_colors(p)
+                    ec[z] = chosen_cid
+                    p["equipped_colors"] = ec
+                    save_combat_data(d)
+
+                self._rebuild()
+                embed, file = build_garage_embed(
+                    interaction.user, p, tab="paint", preview_colors=self.preview_colors
+                )
+                await interaction.response.edit_message(
+                    embed=embed, attachments=[file], view=self
+                )
+
+            select.callback = _color_cb
+            self.add_item(select)
+
+        # Row 2: Buy buttons for any previewed unowned colors
+        unowned_body = self.preview_colors["body"] not in owned_colors["body"]
+        unowned_energy = self.preview_colors["energy"] not in owned_colors["energy"]
+
+        if unowned_body:
+            b_cid = self.preview_colors["body"]
+            b_info = BODY_COLORS[b_cid]
+            buy_body = discord.ui.Button(
+                label=f"Buy Body: {b_info['name']} ({b_info['cost']} XP)",
+                style=discord.ButtonStyle.success,
+                disabled=avail < b_info["cost"],
+                row=2,
+            )
+            buy_body.callback = lambda i, c=b_cid: self._handle_buy_color(i, "body", c)
+            self.add_item(buy_body)
+
+        if unowned_energy:
+            e_cid = self.preview_colors["energy"]
+            e_info = ENERGY_COLORS[e_cid]
+            buy_energy = discord.ui.Button(
+                label=f"Buy Energy: {e_info['name']} ({e_info['cost']} XP)",
+                style=discord.ButtonStyle.success,
+                disabled=avail < e_info["cost"],
+                row=2,
+            )
+            buy_energy.callback = lambda i, c=e_cid: self._handle_buy_color(i, "energy", c)
+            self.add_item(buy_energy)
+
+        if unowned_body or unowned_energy:
+            reset_btn = discord.ui.Button(
+                label="Reset Preview",
+                style=discord.ButtonStyle.secondary,
+                row=2,
+            )
+
+            async def _reset_cb(interaction: discord.Interaction):
+                if interaction.user.id != self.user_id:
+                    await interaction.response.send_message(
+                        "Open your own garage with `/garage`.", ephemeral=True
+                    )
+                    return
+                d = load_combat_data()
+                p = d.get(str(self.user_id))
+                self.preview_colors = get_equipped_colors(p)
+                self._rebuild()
+                embed, file = build_garage_embed(
+                    interaction.user, p, tab="paint", preview_colors=self.preview_colors
+                )
+                await interaction.response.edit_message(
+                    embed=embed, attachments=[file], view=self
+                )
+
+            reset_btn.callback = _reset_cb
+            self.add_item(reset_btn)
+
+    async def _handle_buy_color(self, interaction: discord.Interaction, zone: str, cid: str):
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "Open your own garage with `/garage`.", ephemeral=True
+            )
+            return
+
+        catalog = BODY_COLORS if zone == "body" else ENERGY_COLORS
+        cinfo = catalog[cid]
+
+        d = load_combat_data()
+        p = get_player(d, self.user_id, self.user_name)
+        oc = get_owned_colors(p)
+        avail = available_xp(p)
+
+        if cid in oc[zone]:
+            ec = get_equipped_colors(p)
+            ec[zone] = cid
+            p["equipped_colors"] = ec
+            save_combat_data(d)
+        else:
+            if avail < cinfo["cost"]:
+                await interaction.response.send_message(
+                    f"Not enough Available XP (need **{cinfo['cost']} XP**, you have **{avail} XP**).",
+                    ephemeral=True,
+                )
+                return
+            p["xp_spent"] = p.get("xp_spent", 0) + cinfo["cost"]
+            oc[zone].append(cid)
+            p["owned_colors"] = oc
+            ec = get_equipped_colors(p)
+            ec[zone] = cid
+            p["equipped_colors"] = ec
+            save_combat_data(d)
+
+        self.preview_colors[zone] = cid
+        self._rebuild()
+        embed, file = build_garage_embed(
+            interaction.user, p, tab="paint", preview_colors=self.preview_colors
+        )
+        embed.title = f"✅ Unlocked & Equipped {cinfo['name']}!"
+        await interaction.response.edit_message(embed=embed, attachments=[file], view=self)

@@ -59,6 +59,8 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
         {"legDefault": 1, "leftDefault": 1, "rightDefault": 1},
     )
     p.setdefault("equipped", {"leg": "legDefault", "left": "leftDefault", "right": "rightDefault"})
+    p.setdefault("owned_colors", {"body": ["white"], "energy": ["pink"]})
+    p.setdefault("equipped_colors", {"body": "white", "energy": "pink"})
 
     today = str(date.today())
     if p.get("daily_date") != today:
