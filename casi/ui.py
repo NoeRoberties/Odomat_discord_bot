@@ -41,20 +41,20 @@ def obfuscate_word(word: str) -> str:
     return config.ZERO_WIDTH.join(word)
 
 
-def get_threat_sprite(tier_key: str) -> tuple[discord.File | None, str | None]:
-    """Load local pixel-art sprite from assets/<tier>.(png|gif|webp) if present."""
+def get_threat_sprite(mob_key: str) -> tuple[discord.File | None, str | None]:
+    """Load local pixel-art sprite from assets/<mob_key>.(png|gif|webp) if present."""
     for ext in ("png", "gif", "webp"):
-        fname = f"{tier_key}.{ext}"
+        fname = f"{mob_key}.{ext}"
         path = os.path.join(config.ASSETS_DIR, fname)
         if os.path.isfile(path):
             return discord.File(path, filename=fname), f"attachment://{fname}"
     return None, None
 
 
-def get_threat_sprite_url(tier_key: str) -> str | None:
-    """Return attachment:// URL if a sprite file exists for this threat tier."""
+def get_threat_sprite_url(mob_key: str) -> str | None:
+    """Return attachment:// URL if a sprite file exists for this threat."""
     for ext in ("png", "gif", "webp"):
-        fname = f"{tier_key}.{ext}"
+        fname = f"{mob_key}.{ext}"
         if os.path.isfile(os.path.join(config.ASSETS_DIR, fname)):
             return f"attachment://{fname}"
     return None

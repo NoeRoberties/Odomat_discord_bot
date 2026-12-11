@@ -64,19 +64,19 @@ RANKS = [
     (35000, "Tier 9 // Apex Unit"),
 ]
 
-MOB_TIERS = {
-    "drone": {
-        "name": "ROGUE DRONE",
-        "code": "CLASS-I",
-        "weight": 55,
-        "hp": 220,
-        "round_seconds": 10,
+ROUND_SECONDS = 10               # Time to type each word, same for every threat
+IDLE_RETREAT_ROUNDS = 3          # Threat retreats after this many turns in a row with no hits
+
+# Threat tiers. A spawn first rolls a tier (by weight), then picks one of its mobs at random.
+# Everything in a tier (spawn weight, color, turns before escape, words) is shared by its mobs.
+# Each mob has its own HP and XP rewards; its sprite is assets/<mob_key>.(png|gif|webp).
+# Tiers with no mobs yet are skipped when rolling a random spawn.
+THREAT_TIERS = {
+    "C": {
+        "label": "C-TIER",
+        "weight": 47,
+        "color": discord.Color.green(),
         "max_rounds": 10,
-        "idle_retreat_rounds": 3,
-        "consolation_xp": 4,
-        "top3_damage_xp": (12, 7, 4),
-        "first_hit_xp": 8,
-        "color": discord.Color.orange(),
         "words": [
             "albetri", "sand", "core", "drone", "pulse", "scrap", "vault",
             "nexus", "shard", "spark", "relay", "orbit", "flint", "prism",
@@ -85,19 +85,21 @@ MOB_TIERS = {
             "salvage", "thermal", "chassis", "scanner", "battery", "conduit",
             "reactor", "antenna", "plating", "dust", "mirage", "quartz",
         ],
+        "mobs": {
+            "drone": {
+                "name": "ROGUE DRONE",
+                "hp": 220,
+                "consolation_xp": 4,
+                "top3_damage_xp": (12, 7, 4),
+                "first_hit_xp": 8,
+            },
+        },
     },
-    "stalker": {
-        "name": "DUNE STALKER",
-        "code": "CLASS-II",
-        "weight": 33,
-        "hp": 380,
-        "round_seconds": 10,
+    "B": {
+        "label": "B-TIER",
+        "weight": 32,
+        "color": discord.Color.blue(),
         "max_rounds": 12,
-        "idle_retreat_rounds": 3,
-        "consolation_xp": 6,
-        "top3_damage_xp": (20, 12, 6),
-        "first_hit_xp": 14,
-        "color": discord.Color.red(),
         "words": [
             "black sand", "override", "purge core", "sandstorm", "automaton",
             "overload", "firewall", "outer wall", "data vault", "power cell",
@@ -107,19 +109,21 @@ MOB_TIERS = {
             "lockdown", "recalibrate", "subroutine", "telemetry",
             "disruptor", "blackout", "sand drift", "servo lock",
         ],
+        "mobs": {
+            "stalker": {
+                "name": "DUNE STALKER",
+                "hp": 380,
+                "consolation_xp": 6,
+                "top3_damage_xp": (20, 12, 6),
+                "first_hit_xp": 14,
+            },
+        },
     },
-    "siege": {
-        "name": "CORRUPTED SIEGE CORE",
-        "code": "CLASS-III // APEX",
-        "weight": 12,
-        "hp": 600,
-        "round_seconds": 10,
+    "A": {
+        "label": "A-TIER",
+        "weight": 15,
+        "color": discord.Color.purple(),
         "max_rounds": 15,
-        "idle_retreat_rounds": 3,
-        "consolation_xp": 10,
-        "top3_damage_xp": (35, 22, 12),
-        "first_hit_xp": 25,
-        "color": discord.Color.dark_purple(),
         "words": [
             "terminate protocol", "breach outer wall", "critical overload",
             "albetri mainframe", "black sand anomaly", "emergency shutdown",
@@ -129,8 +133,56 @@ MOB_TIERS = {
             "reroute power grid", "containment failure", "neural desync",
             "deploy countermeasures", "thermal cascade",
         ],
+        "mobs": {
+            "siege": {
+                "name": "CORRUPTED SIEGE CORE",
+                "hp": 600,
+                "consolation_xp": 10,
+                "top3_damage_xp": (35, 22, 12),
+                "first_hit_xp": 25,
+            },
+        },
+    },
+    "S": {
+        "label": "S-TIER",
+        "weight": 5,
+        "color": discord.Color.orange(),
+        "max_rounds": 18,
+        "words": [
+            "initiate core meltdown", "black sand storm surge",
+            "orbital strike incoming", "reactor containment breach",
+            "albetri defense grid offline", "rogue swarm convergence",
+            "total signal blackout", "override master protocol",
+            "seismic fault rupture", "corrupted memory cascade",
+            "emergency power reroute", "overcharged pulse array",
+            "perimeter walls collapsing", "hostile uplink detected",
+            "purge the black sand",
+        ],
+        "mobs": {},
+    },
+    "GOD": {
+        "label": "GOD-TIER",
+        "weight": 1,
+        "color": discord.Color.red(),
+        "max_rounds": 20,
+        "words": [
+            "the black sand devours albetri", "every core answers to one signal",
+            "the outer wall has already fallen", "no operator survives the cascade",
+            "initiate final purge sequence now", "the mainframe dreams of extinction",
+            "all relays converge on the abyss", "reactor critical across every sector",
+            "the dunes remember what we buried", "terminate every rogue directive",
+        ],
+        "mobs": {},
     },
 }
+
+
+def find_mob(mob_key: str) -> tuple[str, dict, dict] | None:
+    """Returns (tier_key, tier, mob) for a mob key, or None if it doesn't exist."""
+    for tier_key, tier in THREAT_TIERS.items():
+        if mob_key in tier["mobs"]:
+            return tier_key, tier, tier["mobs"][mob_key]
+    return None
 
 
 def get_rank_info(xp: int) -> tuple[str, int | None, str | None, int]:
