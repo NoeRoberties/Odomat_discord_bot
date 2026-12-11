@@ -556,7 +556,6 @@ class MobEncounter:
         sprite_url = get_threat_sprite_url(self.sprite_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
-        embed.set_footer(text="CASI sensors returning to standby • Cleared on next threat spawn.")
 
         if status_msg and not self.participants:
             try:
