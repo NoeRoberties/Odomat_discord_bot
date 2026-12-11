@@ -54,6 +54,7 @@ class RegistrationView(discord.ui.View):
             return
 
         self.encounter.registered_units[uid] = interaction.user.display_name
+        self.encounter.enrolled_ids.add(uid)
         await interaction.response.edit_message(
             embed=self.encounter.build_registration_embed(self.end_ts),
             view=self,
@@ -76,6 +77,8 @@ class MobEncounter:
 
         # Registered active squad: uid -> display_name
         self.registered_units: dict[int, str] = {}
+        # Immutable roster of players who registered before combat began
+        self.enrolled_ids: set[int] = set()
         self.consecutive_misses: dict[int, int] = {}
 
         self.current_word: str = ""
@@ -145,27 +148,34 @@ class MobEncounter:
         if not self.accepting_input:
             return
 
+        uid = message.author.id
+        cleaned = " ".join(message.content.strip().lower().split())
+
+        # Strictly block unregistered players from participating mid-fight
+        if uid not in self.enrolled_ids:
+            if cleaned == self.current_word.lower() or config.ZERO_WIDTH in message.content:
+                asyncio.create_task(self._react_safe(message, "🔒"))
+            return
+
         # Anti-copy-paste check
         if config.ZERO_WIDTH in message.content:
             self.paste_blocked_count += 1
             asyncio.create_task(self._react_safe(message, "🚫"))
             return
 
-        cleaned = " ".join(message.content.strip().lower().split())
         if cleaned != self.current_word.lower():
             return
 
         async with self.input_lock:
             if not self.active or not self.accepting_input or self.hp <= 0:
                 return
-            uid = message.author.id
             if uid in self.round_submitted_ids:
                 return
 
             self.round_submitted_ids.add(uid)
             asyncio.create_task(self._react_safe(message, "✅"))
 
-            # Auto-enroll late-joining operators so subsequent prompts track them too
+            # Re-activate enrolled operators if they returned after an AFK drop
             self.registered_units[uid] = message.author.display_name
             self.consecutive_misses[uid] = 0
 
@@ -376,6 +386,7 @@ class MobEncounter:
             if skip_countdown:
                 if initiator:
                     self.registered_units[initiator.id] = initiator.display_name
+                    self.enrolled_ids.add(initiator.id)
             else:
                 end_ts = int(time.time()) + config.REGISTRATION_SECONDS
                 self.registration_open = True
