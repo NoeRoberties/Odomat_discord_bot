@@ -24,24 +24,24 @@ DEFAULT_COLORS = {
     "energy": "pink",
 }
 
-# 16 Body / Chassis Paints (default white + pastel palette + prestige finishes)
+# 16 Body / Chassis Paints (default white + bright pastel palette + prestige finishes)
 BODY_COLORS: dict[str, dict] = {
     "white":             {"name": "Immaculate White", "rgb": None,            "cost": 0,   "emoji": "⬜"},
-    "pastel_blue":       {"name": "Sky Pastel",       "rgb": (197, 224, 255), "cost": 40,  "emoji": "🩵"},
-    "pastel_mint":       {"name": "Mint Foam",        "rgb": (194, 245, 227), "cost": 40,  "emoji": "🟢"},
-    "pastel_peach":      {"name": "Soft Peach",       "rgb": (255, 216, 194), "cost": 40,  "emoji": "🍑"},
-    "pastel_lavender":   {"name": "Soft Lavender",    "rgb": (223, 208, 255), "cost": 40,  "emoji": "🪻"},
-    "pastel_rose":       {"name": "Blush Rose",       "rgb": (255, 208, 226), "cost": 40,  "emoji": "🌸"},
-    "pastel_butter":     {"name": "Butter Cream",     "rgb": (255, 242, 189), "cost": 40,  "emoji": "💛"},
-    "pastel_aqua":       {"name": "Glacier Aqua",     "rgb": (188, 238, 245), "cost": 50,  "emoji": "🧊"},
-    "pastel_sage":       {"name": "Desert Sage",      "rgb": (211, 232, 200), "cost": 50,  "emoji": "🌿"},
-    "pastel_coral":      {"name": "Pastel Coral",     "rgb": (255, 196, 188), "cost": 50,  "emoji": "🪸"},
-    "pastel_lilac":      {"name": "Dusty Lilac",      "rgb": (232, 200, 245), "cost": 50,  "emoji": "🟣"},
-    "pastel_periwinkle": {"name": "Periwinkle Mist",  "rgb": (204, 212, 255), "cost": 50,  "emoji": "💙"},
-    "pastel_apricot":    {"name": "Warm Apricot",     "rgb": (255, 228, 184), "cost": 50,  "emoji": "🧡"},
-    "pastel_sand":       {"name": "Albetri Sand",     "rgb": (236, 220, 196), "cost": 60,  "emoji": "🏜️"},
-    "champagne_gold":    {"name": "Champagne Gold",   "rgb": (245, 223, 160), "cost": 100, "emoji": "✨"},
-    "stealth_slate":     {"name": "Stealth Slate",    "rgb": (124, 132, 150), "cost": 120, "emoji": "⬛"},
+    "pastel_blue":       {"name": "Sky Pastel",       "rgb": (115, 185, 255), "cost": 40,  "emoji": "🩵"},
+    "pastel_mint":       {"name": "Mint Foam",        "rgb": (105, 240, 192), "cost": 40,  "emoji": "🟢"},
+    "pastel_peach":      {"name": "Soft Peach",       "rgb": (255, 168, 118), "cost": 40,  "emoji": "🍑"},
+    "pastel_lavender":   {"name": "Soft Lavender",    "rgb": (178, 145, 255), "cost": 40,  "emoji": "🪻"},
+    "pastel_rose":       {"name": "Blush Rose",       "rgb": (255, 138, 184), "cost": 40,  "emoji": "🌸"},
+    "pastel_butter":     {"name": "Butter Cream",     "rgb": (255, 226, 102), "cost": 40,  "emoji": "💛"},
+    "pastel_aqua":       {"name": "Glacier Aqua",     "rgb": (92, 224, 245),  "cost": 50,  "emoji": "🧊"},
+    "pastel_sage":       {"name": "Desert Sage",      "rgb": (148, 224, 128), "cost": 50,  "emoji": "🌿"},
+    "pastel_coral":      {"name": "Pastel Coral",     "rgb": (255, 124, 112), "cost": 50,  "emoji": "🪸"},
+    "pastel_lilac":      {"name": "Dusty Lilac",      "rgb": (212, 135, 250), "cost": 50,  "emoji": "🟣"},
+    "pastel_periwinkle": {"name": "Periwinkle Mist",  "rgb": (138, 156, 255), "cost": 50,  "emoji": "💙"},
+    "pastel_apricot":    {"name": "Warm Apricot",     "rgb": (255, 194, 98),  "cost": 50,  "emoji": "🧡"},
+    "pastel_sand":       {"name": "Albetri Sand",     "rgb": (232, 196, 142), "cost": 60,  "emoji": "🏜️"},
+    "champagne_gold":    {"name": "Champagne Gold",   "rgb": (255, 214, 92),  "cost": 100, "emoji": "✨"},
+    "stealth_slate":     {"name": "Stealth Slate",    "rgb": (110, 120, 142), "cost": 120, "emoji": "⬛"},
 }
 
 # 16 Energy / Visor Glow Colors (recolors visor, chest emblem & plasma modules)
