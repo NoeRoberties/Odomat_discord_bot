@@ -53,15 +53,16 @@ def register_commands(bot):
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(
-        tier="Mob tier to spawn (leave empty for random)",
+        tier="Threat tier to spawn, a random mob is picked in it (leave empty for random)",
         skip_countdown="Skip the 20s Join Fight registration window and start combat solo immediately",
     )
     @app_commands.choices(
         tier=[
             app_commands.Choice(name="Random", value="random"),
-            app_commands.Choice(name="Class-I: Rogue Drone", value="drone"),
-            app_commands.Choice(name="Class-II: Dune Stalker", value="stalker"),
-            app_commands.Choice(name="Class-III: Corrupted Siege Core", value="siege"),
+            *[
+                app_commands.Choice(name=tier["label"], value=key)
+                for key, tier in config.THREAT_TIERS.items()
+            ],
         ]
     )
     async def spawn_mob(
@@ -87,9 +88,9 @@ def register_commands(bot):
             await interaction.response.send_message(info, ephemeral=True)
             return
 
-        mob_name = config.MOB_TIERS[info]["name"]
+        tier_key, _, mob = config.find_mob(info)
         await interaction.response.send_message(
-            f"🚨 Spawn initiated: **{mob_name}** (`{info}`).", ephemeral=True
+            f"🚨 Spawn initiated: **{mob['name']}** (`{tier_key}`-tier).", ephemeral=True
         )
 
     @bot.tree.command(

@@ -22,10 +22,17 @@ from casi.ui import (
 )
 
 
-def pick_random_tier() -> str:
-    keys = list(config.MOB_TIERS.keys())
-    weights = [config.MOB_TIERS[k]["weight"] for k in keys]
-    return random.choices(keys, weights=weights, k=1)[0]
+def pick_random_mob(tier_key: str | None = None) -> str | None:
+    """Rolls a tier by weight (or uses the given one), then a random mob in it.
+    Tiers without mobs are skipped. Returns the mob key, or None if there is none."""
+    if tier_key is None:
+        tiers = [k for k, t in config.THREAT_TIERS.items() if t["mobs"]]
+        if not tiers:
+            return None
+        weights = [config.THREAT_TIERS[k]["weight"] for k in tiers]
+        tier_key = random.choices(tiers, weights=weights, k=1)[0]
+    mobs = list(config.THREAT_TIERS[tier_key]["mobs"].keys())
+    return random.choice(mobs) if mobs else None
 
 
 class RegistrationView(discord.ui.View):
@@ -62,12 +69,12 @@ class RegistrationView(discord.ui.View):
 
 
 class MobEncounter:
-    def __init__(self, channel: discord.TextChannel, tier_key: str):
+    def __init__(self, channel: discord.TextChannel, mob_key: str):
         self.channel = channel
-        self.tier_key = tier_key
-        self.cfg = config.MOB_TIERS[tier_key]
+        self.mob_key = mob_key
+        self.tier_key, self.tier, self.mob = config.find_mob(mob_key)
 
-        self.max_hp: int = self.cfg["hp"]
+        self.max_hp: int = self.mob["hp"]
         self.hp: int = self.max_hp
         self.round_num: int = 0
         self.idle_rounds: int = 0
@@ -124,14 +131,14 @@ class MobEncounter:
     def apply_squad_scaling(self):
         squad_size = max(1, len(self.registered_units))
         if squad_size > 1:
-            self.max_hp = round(self.cfg["hp"] * (1.0 + 0.45 * (squad_size - 1)))
+            self.max_hp = round(self.mob["hp"] * (1.0 + 0.45 * (squad_size - 1)))
             self.hp = self.max_hp
 
     def pick_word(self) -> str:
-        pool = [w for w in self.cfg["words"] if w not in self.used_words]
+        pool = [w for w in self.tier["words"] if w not in self.used_words]
         if not pool:
             self.used_words.clear()
-            pool = list(self.cfg["words"])
+            pool = list(self.tier["words"])
         choice = random.choice(pool)
         self.used_words.add(choice)
         return choice
@@ -245,7 +252,7 @@ class MobEncounter:
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
 
         embed = discord.Embed(
-            title=f"🚨 [THREAT DETECTED] {self.cfg['name']} ({self.cfg['code']})",
+            title=f"🚨 [THREAT DETECTED] {self.mob['name']} ({self.tier['label']})",
             description=(
                 f"Hostile threat approaching Albetri perimeter.\n"
                 f"{status_line}\n\n"
@@ -253,9 +260,9 @@ class MobEncounter:
                 f"{hp_bar} **{self.hp}/{self.max_hp}** `({pct}%)`\n\n"
                 f"{squad_text}"
             ),
-            color=self.cfg["color"],
+            color=self.tier["color"],
         )
-        sprite_url = get_threat_sprite_url(self.tier_key)
+        sprite_url = get_threat_sprite_url(self.mob_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
         embed.set_footer(
@@ -281,7 +288,7 @@ class MobEncounter:
         elif pct <= 50:
             color = discord.Color.orange()
         else:
-            color = self.cfg["color"]
+            color = self.tier["color"]
 
         hp_line = f"{hp_bar} **{self.hp}/{self.max_hp} HP** `({pct}%)`"
         if self.last_turn_damage > 0:
@@ -290,7 +297,7 @@ class MobEncounter:
         timer_line = (
             f"Expires <t:{self.round_end_unix}:R>"
             if self.round_end_unix > 0
-            else f"Max {self.cfg['round_seconds']}s"
+            else f"Max {config.ROUND_SECONDS}s"
         )
         squad_count = len(self.registered_units)
         ready_count = len(set(self.registered_units.keys()) & self.round_submitted_ids)
@@ -314,11 +321,11 @@ class MobEncounter:
             desc_parts.append(standings)
 
         embed = discord.Embed(
-            title=f"[{self.cfg['code']}] {self.cfg['name']}",
+            title=f"[{self.tier['label']}] {self.mob['name']}",
             description="\n\n".join(desc_parts),
             color=color,
         )
-        sprite_url = get_threat_sprite_url(self.tier_key)
+        sprite_url = get_threat_sprite_url(self.mob_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
         embed.set_footer(
@@ -363,7 +370,7 @@ class MobEncounter:
         return "```ansi\n" + "\n".join(lines) + "\n```"
 
     async def _send_with_sprite(self, **kwargs) -> discord.Message:
-        sprite_file, _ = get_threat_sprite(self.tier_key)
+        sprite_file, _ = get_threat_sprite(self.mob_key)
         if sprite_file is not None:
             kwargs["file"] = sprite_file
         msg = await self.channel.send(**kwargs)
@@ -424,7 +431,7 @@ class MobEncounter:
             last_round_had_hits = True
 
             # 2. Active threat combat prompts
-            while self.round_num < self.cfg["max_rounds"] and self.hp > 0:
+            while self.round_num < self.tier["max_rounds"] and self.hp > 0:
                 self.round_num += 1
                 self.current_word = self.pick_word()
                 self.round_hits = []
@@ -433,7 +440,7 @@ class MobEncounter:
                 self.paste_blocked_count = 0
                 self.round_done_event.clear()
                 self.round_start_ts = time.monotonic()
-                self.round_end_unix = int(time.time()) + self.cfg["round_seconds"]
+                self.round_end_unix = int(time.time()) + config.ROUND_SECONDS
                 self.accepting_input = True
 
                 embed = self.build_round_embed(self.prev_summary)
@@ -456,7 +463,7 @@ class MobEncounter:
                 try:
                     await asyncio.wait_for(
                         self.round_done_event.wait(),
-                        timeout=self.cfg["round_seconds"],
+                        timeout=config.ROUND_SECONDS,
                     )
                 except asyncio.TimeoutError:
                     pass
@@ -487,7 +494,7 @@ class MobEncounter:
                 else:
                     self.idle_rounds += 1
                     last_round_had_hits = False
-                    if self.idle_rounds >= self.cfg["idle_retreat_rounds"]:
+                    if self.idle_rounds >= config.IDLE_RETREAT_ROUNDS:
                         await self.finish_retreat(
                             status_msg,
                             reason="No operator response.",
@@ -510,7 +517,7 @@ class MobEncounter:
     ):
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
         embed = discord.Embed(
-            title=f"💨 [THREAT ESCAPED] {self.cfg['name']}",
+            title=f"💨 [THREAT ESCAPED] {self.mob['name']}",
             description=(
                 f"{reason}\n\n"
                 f"**Remaining HP**\n"
@@ -519,7 +526,7 @@ class MobEncounter:
             ),
             color=discord.Color.dark_grey(),
         )
-        sprite_url = get_threat_sprite_url(self.tier_key)
+        sprite_url = get_threat_sprite_url(self.mob_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
         embed.set_footer(text="CASI sensors returning to standby • Cleared on next threat spawn.")
@@ -540,15 +547,15 @@ class MobEncounter:
             key=lambda item: (item[1]["damage"], item[1]["words"]),
             reverse=True,
         )
-        top3_xp_table = self.cfg["top3_damage_xp"]
+        top3_xp_table = self.mob["top3_damage_xp"]
         top3_rank_by_uid: dict[int, int] = {}
         top3_bonus_by_uid: dict[int, int] = {}
         for idx, (uid, _) in enumerate(ranked_by_dmg[:3]):
             top3_rank_by_uid[uid] = idx + 1
             top3_bonus_by_uid[uid] = top3_xp_table[idx]
 
-        consolation_xp = self.cfg["consolation_xp"]
-        first_hit_xp = self.cfg["first_hit_xp"]
+        consolation_xp = self.mob["consolation_xp"]
+        first_hit_xp = self.mob["first_hit_xp"]
 
         payout_rows = []
         rank_ups = []
@@ -643,7 +650,7 @@ class MobEncounter:
 
         empty_bar, _ = make_hp_bar(0, self.max_hp)
         embed = discord.Embed(
-            title=f"💀 [THREAT DEFEATED] {self.cfg['name']}",
+            title=f"💀 [THREAT DEFEATED] {self.mob['name']}",
             description=(
                 f"**Threat HP**\n"
                 f"{empty_bar} **0/{self.max_hp} HP** `(0%)`\n\n"
@@ -662,7 +669,7 @@ class MobEncounter:
                 inline=False,
             )
 
-        sprite_url = get_threat_sprite_url(self.tier_key)
+        sprite_url = get_threat_sprite_url(self.mob_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
 

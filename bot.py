@@ -7,7 +7,7 @@ from discord.ext import commands, tasks
 
 from casi import config
 from casi.commands import register_commands
-from casi.encounter import MobEncounter, pick_random_tier
+from casi.encounter import MobEncounter, pick_random_mob
 from casi.storage import (
     load_last_fight_msg_ids,
     save_last_fight_msg_ids,
@@ -77,13 +77,18 @@ class GameBot(commands.Bot):
             if self.active_encounter and self.active_encounter.active:
                 return False, "A threat encounter is already active in this channel."
 
+            mob_key = pick_random_mob(tier_key)
+            if mob_key is None:
+                if tier_key:
+                    return False, f"Tier {tier_key} has no threats yet."
+                return False, "No threats are configured yet."
+
             # Clear the entire previous fight right as a new threat spawns
             old_ids = list(self.previous_fight_msg_ids)
             self.previous_fight_msg_ids = []
             save_last_fight_msg_ids([])
 
-            chosen_tier = tier_key or pick_random_tier()
-            encounter = MobEncounter(channel, chosen_tier)
+            encounter = MobEncounter(channel, mob_key)
             self.active_encounter = encounter
             self.previous_fight_msg_ids = encounter.encounter_msg_ids
 
@@ -97,7 +102,7 @@ class GameBot(commands.Bot):
                     self.active_encounter = None
 
         asyncio.create_task(_runner())
-        return True, chosen_tier
+        return True, mob_key
 
     async def auto_spawn_loop(self):
         await self.wait_until_ready()
