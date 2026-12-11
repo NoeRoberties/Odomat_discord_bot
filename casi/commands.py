@@ -2,6 +2,13 @@ import discord
 from discord import app_commands
 
 from casi import config
+from casi.avatar import (
+    ChestView,
+    GarageView,
+    build_avatar_embed,
+    build_chest_menu_embed,
+    build_garage_embed,
+)
 from casi.storage import load_combat_data
 from casi.ui import (
     LeaderboardView,
@@ -126,14 +133,63 @@ def register_commands(bot):
             return
 
         target = player or interaction.user
-        embed = build_stats_embed(target, load_combat_data())
-        if not embed:
+        result = build_stats_embed(target, load_combat_data())
+        if not result:
             await interaction.response.send_message(
                 f"**{target.display_name}** has no combat records yet.", ephemeral=True
             )
             return
 
-        await interaction.response.send_message(embed=embed)
+        embed, avatar_file = result
+        await interaction.response.send_message(embed=embed, file=avatar_file)
+
+    # ==========================================
+    # 5. CUSTOM ROBOT AVATAR, CHESTS & GARAGE
+    # ==========================================
+    @bot.tree.command(
+        name="avatar",
+        description="Display your (or another player's) custom robot avatar anywhere in the server",
+    )
+    @app_commands.describe(player="The operator whose robot to display (leave empty for your own)")
+    async def avatar(interaction: discord.Interaction, player: discord.Member | None = None):
+        target = player or interaction.user
+        data = load_combat_data()
+        embed, avatar_file = build_avatar_embed(target, data.get(str(target.id)))
+        await interaction.response.send_message(embed=embed, file=avatar_file)
+
+    @bot.tree.command(
+        name="chest",
+        description="Spend earned XP to open module chests for your robot avatar",
+    )
+    async def chest(interaction: discord.Interaction):
+        if interaction.channel_id != config.PUZZLE_CHANNEL_ID:
+            await interaction.response.send_message(
+                f"Module chests can only be opened in <#{config.PUZZLE_CHANNEL_ID}>.",
+                ephemeral=True,
+            )
+            return
+
+        data = load_combat_data()
+        embed = build_chest_menu_embed(interaction.user, data.get(str(interaction.user.id)))
+        view = ChestView(interaction.user.id, interaction.user.display_name)
+        await interaction.response.send_message(embed=embed, view=view)
+
+    @bot.tree.command(
+        name="garage",
+        description="Equip unlocked arms and legs onto your custom robot avatar",
+    )
+    async def garage(interaction: discord.Interaction):
+        if interaction.channel_id != config.PUZZLE_CHANNEL_ID:
+            await interaction.response.send_message(
+                f"The garage can only be accessed in <#{config.PUZZLE_CHANNEL_ID}>.",
+                ephemeral=True,
+            )
+            return
+
+        data = load_combat_data()
+        embed, avatar_file = build_garage_embed(interaction.user, data.get(str(interaction.user.id)))
+        view = GarageView(interaction.user.id, interaction.user.display_name)
+        await interaction.response.send_message(embed=embed, file=avatar_file, view=view)
 
     # ==========================================
     # 3. GAME GUIDE, HELP & MODERATION COMMANDS

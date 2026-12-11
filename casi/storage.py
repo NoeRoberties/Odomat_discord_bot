@@ -41,6 +41,7 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
     p = data[uid]
     p["name"] = display_name
     p.setdefault("xp", 0)
+    p.setdefault("xp_spent", 0)
     p.setdefault("kills", 0)
     p.setdefault("mvps", 0)
     p.setdefault("first_hits", 0)
@@ -52,6 +53,8 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
     p.setdefault("best_streak", 0)
     p.setdefault("last_kill_date", None)
     p.setdefault("badges", [])
+    p.setdefault("owned_modules", ["leg1", "left1", "right1"])
+    p.setdefault("equipped", {"leg": "leg1", "left": "left1", "right": "right1"})
 
     today = str(date.today())
     if p.get("daily_date") != today:

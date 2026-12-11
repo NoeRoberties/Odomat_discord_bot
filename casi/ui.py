@@ -4,6 +4,15 @@ import os
 import discord
 
 from casi import config
+from casi.avatar import (
+    MODULES,
+    ChestView,
+    available_xp,
+    build_chest_menu_embed,
+    get_equipped,
+    get_owned_modules,
+    render_avatar_file,
+)
 from casi.storage import effective_streak, load_combat_data
 
 
@@ -148,13 +157,19 @@ def build_leaderboard_embed(mode: str, data: dict) -> discord.Embed:
     return embed
 
 
-def build_stats_embed(target: discord.abc.User, data: dict) -> discord.Embed | None:
+def build_stats_embed(
+    target: discord.abc.User,
+    data: dict,
+) -> tuple[discord.Embed, discord.File] | None:
     uid = str(target.id)
     if uid not in data:
         return None
 
     p = data[uid]
     xp = p.get("xp", 0)
+    avail = available_xp(p)
+    owned_count = len(get_owned_modules(p))
+    equipped = get_equipped(p)
     rank_title, next_thresh, next_title, cur_thresh = config.get_rank_info(xp)
 
     if next_thresh is not None:
@@ -169,19 +184,22 @@ def build_stats_embed(target: discord.abc.User, data: dict) -> discord.Embed | N
     cur_streak = effective_streak(p)
     streak_pct = min(25, max(0, (cur_streak - 1) * 5))
 
+    avatar_file, avatar_url = render_avatar_file(equipped, prefix="stats")
+
     embed = discord.Embed(
         title=f"🤖 Operator Diagnostics — {target.display_name}",
         description=f"**Clearance:** `{rank_title}`\n{rank_progress}",
         color=discord.Color.blurple(),
     )
-    embed.set_thumbnail(url=target.display_avatar.url)
+    embed.set_thumbnail(url=avatar_url)
 
     embed.add_field(
         name="✨ Experience & Streak",
         value=(
-            f"**All-Time XP:** {xp:,}\n"
+            f"**All-Time XP:** {xp:,} *(Available for Chests: {avail:,} XP)*\n"
             f"**Today:** {daily_xp:,} XP *(Kills: {daily_kills})*\n"
-            f"🔥 **Daily Streak:** {cur_streak} day(s) *(Best: {p.get('best_streak', 0)}d • Bonus: +{streak_pct}%)*"
+            f"🔥 **Daily Streak:** {cur_streak} day(s) *(Best: {p.get('best_streak', 0)}d • Bonus: +{streak_pct}%)*\n"
+            f"📦 **Modules Unlocked:** {owned_count}/{len(MODULES)}"
         ),
         inline=False,
     )
@@ -207,7 +225,7 @@ def build_stats_embed(target: discord.abc.User, data: dict) -> discord.Embed | N
     badges = p.get("badges", [])
     badge_text = " ".join(f"`{b}`" for b in badges) if badges else "*None earned yet*"
     embed.add_field(name="🎖️ Earned Titles", value=badge_text, inline=False)
-    return embed
+    return embed, avatar_file
 
 
 def build_game_guide_embed() -> discord.Embed:
@@ -231,11 +249,12 @@ def build_game_guide_embed() -> discord.Embed:
         inline=False,
     )
     embed.add_field(
-        name="Rewards & XP",
+        name="Rewards & Custom Avatars",
         value=(
             "• **Participation XP:** Everyone who lands at least 1 valid word gets base XP when the threat is defeated.\n"
             "• **Top Damage & First Hit:** Bonus XP for the 3 players dealing the most damage and for the one landing the first hit.\n"
             "• **Daily Bonuses:** **+50% XP** on your first fight each day, plus up to **+25% XP** for playing on consecutive days.\n"
+            "• **Module Chests & Robot Avatar:** Spend your earned XP on `/chest` to unlock Common, Rare, Epic, and Legendary robot parts (spending never lowers your leaderboard rank!), equip them in `/garage`, and flex your custom robot in any channel with `/avatar`.\n"
             "• **Ranks & Live Roles:** Earn XP to rank up and compete for live roles (**Daily XP #1**, **All-Time XP #1**, **Most Damage #1**)."
         ),
         inline=False,
@@ -243,6 +262,9 @@ def build_game_guide_embed() -> discord.Embed:
     embed.add_field(
         name="Commands",
         value=(
+            "• **`/avatar [player]`** — Show off your custom robot avatar in **any channel**.\n"
+            "• **`/chest`** — Spend earned XP to open module chests.\n"
+            "• **`/garage`** — Equip unlocked arms and legs onto your robot.\n"
             "• **`/leaderboard [scope]`** — View All-Time XP, Daily XP, or Most Damage rankings.\n"
             "• **`/stats [player]`** — Check XP, rank, daily streak, and personal records.\n"
             "• **`/help`** — Show this guide."
@@ -297,14 +319,15 @@ class PostFightView(discord.ui.View):
         custom_id="postfight:my_stats",
     )
     async def my_stats_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        embed = build_stats_embed(interaction.user, load_combat_data())
-        if not embed:
+        result = build_stats_embed(interaction.user, load_combat_data())
+        if not result:
             await interaction.response.send_message(
                 f"**{interaction.user.display_name}** has no combat records yet.",
                 ephemeral=True,
             )
             return
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        embed, avatar_file = result
+        await interaction.response.send_message(embed=embed, file=avatar_file, ephemeral=True)
 
     @discord.ui.button(
         label="Leaderboard",
@@ -318,3 +341,15 @@ class PostFightView(discord.ui.View):
             view=LeaderboardView("alltime"),
             ephemeral=True,
         )
+
+    @discord.ui.button(
+        label="Open Chest",
+        style=discord.ButtonStyle.primary,
+        custom_id="postfight:chest",
+    )
+    async def chest_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        data = load_combat_data()
+        player = data.get(str(interaction.user.id))
+        embed = build_chest_menu_embed(interaction.user, player)
+        view = ChestView(interaction.user.id, interaction.user.display_name)
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)

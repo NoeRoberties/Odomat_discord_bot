@@ -120,6 +120,5 @@ async def daily_title_reset():
     for guild in bot.guilds:
         await sync_server_titles(guild)
 
-
 if __name__ == "__main__":
     bot.run(config.BOT_TOKEN)
