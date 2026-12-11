@@ -47,11 +47,13 @@ for _label, _env_key, _style in [
         SELF_ROLES[_label] = (_role_id, _style)
 
 DATA_FILE = "combat_data.json"
-SPAWN_MIN_SECONDS = 5 * 60   # 5 minutes
-SPAWN_MAX_SECONDS = 10 * 60  # 10 minutes
-REGISTRATION_SECONDS = 20    # Time players have to click Join Fight
-TURN_TRANSITION_DELAY = 0.6  # Brief breath between early-finished prompts
-AFK_DROP_MISSES = 2          # Drop non-responding unit from wait list after 2 missed prompts
+ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+SPAWN_MIN_SECONDS = 5 * 60       # 5 minutes
+SPAWN_MAX_SECONDS = 10 * 60      # 10 minutes
+REGISTRATION_SECONDS = 20        # Time players have to click Join Fight
+TURN_TRANSITION_DELAY = 0.6      # Brief breath between early-finished prompts
+AFK_DROP_MISSES = 2              # Drop non-responding unit from wait list after 2 missed prompts
+EMPTY_ESCAPE_DELETE_SECONDS = 30 # Auto-delete 0-player escaped spawns to keep channel clean
 
 ZERO_WIDTH = "\u200b"
 
@@ -215,6 +217,212 @@ def make_hp_bar(current: int, maximum: int, length: int = 12) -> tuple[str, int]
 def obfuscate_word(word: str) -> str:
     """Insert zero-width spaces between characters to block copy-paste."""
     return ZERO_WIDTH.join(word)
+
+
+def get_boss_sprite(tier_key: str) -> tuple[discord.File | None, str | None]:
+    """Load local pixel-art sprite from assets/<tier>.(png|gif|webp) if present."""
+    for ext in ("png", "gif", "webp"):
+        fname = f"{tier_key}.{ext}"
+        path = os.path.join(ASSETS_DIR, fname)
+        if os.path.isfile(path):
+            return discord.File(path, filename=fname), f"attachment://{fname}"
+    return None, None
+
+
+def get_boss_sprite_url(tier_key: str) -> str | None:
+    """Return attachment:// URL if a sprite file exists for this boss tier."""
+    for ext in ("png", "gif", "webp"):
+        fname = f"{tier_key}.{ext}"
+        if os.path.isfile(os.path.join(ASSETS_DIR, fname)):
+            return f"attachment://{fname}"
+    return None
+
+
+def build_leaderboard_embed(mode: str, data: dict) -> discord.Embed:
+    today = str(date.today())
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+
+    if mode == "daily":
+        entries = [
+            e for e in data.values()
+            if e.get("daily_date") == today and e.get("daily_xp", 0) > 0
+        ]
+        title = f"📅 CASI Daily Leaderboard ({today})"
+        footer = "Daily XP resets every day at midnight."
+        if not entries:
+            desc = "*No threats neutralized today yet. Wait for the next spawn to claim #1!*"
+        else:
+            ranked = sorted(entries, key=lambda x: x["daily_xp"], reverse=True)[:10]
+            desc = "\n".join(
+                f"{medals.get(i, f'`#{i:02d}`')} **{e['name']}** — **{e['daily_xp']} XP** "
+                f"*(Kills today: {e.get('daily_kills', 0)})*"
+                for i, e in enumerate(ranked, start=1)
+            )
+
+    elif mode == "damage":
+        entries = [e for e in data.values() if e.get("total_damage", 0) > 0]
+        title = "💥 CASI Most Damage Leaderboard"
+        footer = "Total damage applied across all boss fights."
+        if not entries:
+            desc = "*No damage records logged yet.*"
+        else:
+            ranked = sorted(entries, key=lambda x: x["total_damage"], reverse=True)[:10]
+            desc = "\n".join(
+                f"{medals.get(i, f'`#{i:02d}`')} **{e['name']}** — **{e['total_damage']:,} DMG** "
+                f"*(Kills: {e.get('kills', 0)} • Best Hit: {e.get('best_hit', 0)} DMG)*"
+                for i, e in enumerate(ranked, start=1)
+            )
+
+    else:
+        entries = [e for e in data.values() if e.get("xp", 0) > 0]
+        title = "🏆 CASI All-Time XP Leaderboard"
+        footer = "Earn XP by intercepting threats in this channel."
+        if not entries:
+            desc = "*No combat records logged yet.*"
+        else:
+            ranked = sorted(entries, key=lambda x: x["xp"], reverse=True)[:10]
+            lines = []
+            for i, e in enumerate(ranked, start=1):
+                rank_title, _, _, _ = get_rank_info(e["xp"])
+                short_rank = rank_title.split("//")[-1].strip()
+                lines.append(
+                    f"{medals.get(i, f'`#{i:02d}`')} **{e['name']}** — **{e['xp']:,} XP** "
+                    f"`[{short_rank}]` *(Kills: {e.get('kills', 0)} • Top DMG: {e.get('mvps', 0)})*"
+                )
+            desc = "\n".join(lines)
+
+    embed = discord.Embed(title=title, description=desc, color=discord.Color.gold())
+    embed.set_footer(text=footer)
+    return embed
+
+
+def build_stats_embed(target: discord.abc.User, data: dict) -> discord.Embed | None:
+    uid = str(target.id)
+    if uid not in data:
+        return None
+
+    p = data[uid]
+    xp = p.get("xp", 0)
+    rank_title, next_thresh, next_title, cur_thresh = get_rank_info(xp)
+
+    if next_thresh is not None:
+        prog_bar = make_bar(xp - cur_thresh, next_thresh - cur_thresh, length=12)
+        rank_progress = f"`{prog_bar}` {xp:,} / {next_thresh:,} XP to **{next_title}**"
+    else:
+        rank_progress = f"`{make_bar(1, 1, length=12)}` **MAX CLEARANCE REACHED** ({xp:,} XP)"
+
+    today = str(date.today())
+    daily_xp = p.get("daily_xp", 0) if p.get("daily_date") == today else 0
+    daily_kills = p.get("daily_kills", 0) if p.get("daily_date") == today else 0
+    cur_streak = effective_streak(p)
+    streak_pct = min(25, max(0, (cur_streak - 1) * 5))
+
+    embed = discord.Embed(
+        title=f"🤖 Operator Diagnostics — {target.display_name}",
+        description=f"**Clearance:** `{rank_title}`\n{rank_progress}",
+        color=discord.Color.blurple(),
+    )
+    embed.set_thumbnail(url=target.display_avatar.url)
+
+    embed.add_field(
+        name="✨ Experience & Streak",
+        value=(
+            f"**All-Time XP:** {xp:,}\n"
+            f"**Today:** {daily_xp:,} XP *(Kills: {daily_kills})*\n"
+            f"🔥 **Daily Streak:** {cur_streak} day(s) *(Best: {p.get('best_streak', 0)}d • Bonus: +{streak_pct}%)*"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="⚔️ Combat Metrics",
+        value=(
+            f"**Bosses Defeated:** {p.get('kills', 0)}\n"
+            f"**Total Damage:** {p.get('total_damage', 0):,} DMG\n"
+            f"**Strongest Hit:** {p.get('best_hit', 0)} DMG"
+        ),
+        inline=True,
+    )
+    embed.add_field(
+        name="🏆 Honors",
+        value=(
+            f"**Top Damage (#1):** {p.get('mvps', 0)}\n"
+            f"**Top-3 Damage:** {p.get('top3_hits', 0)}\n"
+            f"**Last Hits:** {p.get('last_hits', 0)}"
+        ),
+        inline=True,
+    )
+
+    badges = p.get("badges", [])
+    badge_text = " ".join(f"`{b}`" for b in badges) if badges else "*None earned yet*"
+    embed.add_field(name="🎖️ Earned Titles", value=badge_text, inline=False)
+    return embed
+
+
+class LeaderboardView(discord.ui.View):
+    TABS = [
+        ("All-Time XP", "alltime"),
+        ("Daily XP", "daily"),
+        ("Most Damage", "damage"),
+    ]
+
+    def __init__(self, current_mode: str = "alltime"):
+        super().__init__(timeout=300)
+        self.current_mode = current_mode
+        self._build_buttons()
+
+    def _build_buttons(self):
+        self.clear_items()
+        for label, mode in self.TABS:
+            is_active = mode == self.current_mode
+            btn = discord.ui.Button(
+                label=label,
+                style=discord.ButtonStyle.primary if is_active else discord.ButtonStyle.secondary,
+                disabled=is_active,
+            )
+
+            async def _callback(interaction: discord.Interaction, target_mode=mode):
+                self.current_mode = target_mode
+                self._build_buttons()
+                embed = build_leaderboard_embed(target_mode, load_combat_data())
+                await interaction.response.edit_message(embed=embed, view=self)
+
+            btn.callback = _callback
+            self.add_item(btn)
+
+
+class PostFightView(discord.ui.View):
+    """Persistent quick-action buttons attached to boss defeat reports."""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label="My Stats",
+        style=discord.ButtonStyle.secondary,
+        custom_id="postfight:my_stats",
+    )
+    async def my_stats_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        embed = build_stats_embed(interaction.user, load_combat_data())
+        if not embed:
+            await interaction.response.send_message(
+                f"**{interaction.user.display_name}** has no combat records yet.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @discord.ui.button(
+        label="Leaderboard",
+        style=discord.ButtonStyle.secondary,
+        custom_id="postfight:leaderboard",
+    )
+    async def leaderboard_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        embed = build_leaderboard_embed("alltime", load_combat_data())
+        await interaction.response.send_message(
+            embed=embed,
+            view=LeaderboardView("alltime"),
+            ephemeral=True,
+        )
 
 
 # ==========================================
@@ -408,17 +616,47 @@ class MobEncounter:
         self.current_word: str = ""
         self.used_words: set[str] = set()
         self.round_start_ts: float = 0.0
+        self.round_end_unix: int = 0
         self.round_hits: list[dict] = []
         self.round_submitted_ids: set[int] = set()
         self.round_completed_early: bool = False
         self.last_turn_damage: int = 0
         self.paste_blocked_count: int = 0
+        self.prev_summary: str | None = None
+        self.active_msg: discord.Message | None = None
 
         # Per-player fight stats: uid -> dict
         self.participants: dict[int, dict] = {}
         self.last_hitter_id: int | None = None
         self.round_done_event = asyncio.Event()
         self.input_lock = asyncio.Lock()
+
+    @staticmethod
+    async def _react_safe(message: discord.Message, emoji: str):
+        try:
+            await message.add_reaction(emoji)
+        except (discord.HTTPException, discord.Forbidden):
+            pass
+
+    @staticmethod
+    async def _delete_safe(message: discord.Message | None, delay: float = 0.0):
+        if message is None:
+            return
+        if delay > 0:
+            await asyncio.sleep(delay)
+        try:
+            await message.delete()
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            pass
+
+    async def _refresh_active_embed_safe(self):
+        msg = self.active_msg
+        if msg is None or not self.accepting_input or self.round_done_event.is_set():
+            return
+        try:
+            await msg.edit(embed=self.build_round_embed(self.prev_summary))
+        except discord.HTTPException:
+            pass
 
     def apply_squad_scaling(self):
         squad_size = max(1, len(self.registered_units))
@@ -444,6 +682,7 @@ class MobEncounter:
         # Anti-copy-paste check
         if ZERO_WIDTH in message.content:
             self.paste_blocked_count += 1
+            asyncio.create_task(self._react_safe(message, "🚫"))
             return
 
         cleaned = " ".join(message.content.strip().lower().split())
@@ -458,7 +697,10 @@ class MobEncounter:
                 return
 
             self.round_submitted_ids.add(uid)
-            # Auto-enroll late-joining operators so subsequent waves track them too
+            # Instant visual feedback so players immediately know their hit landed
+            asyncio.create_task(self._react_safe(message, "✅"))
+
+            # Auto-enroll late-joining operators so subsequent prompts track them too
             self.registered_units[uid] = message.author.display_name
             self.consecutive_misses[uid] = 0
 
@@ -509,6 +751,9 @@ class MobEncounter:
                 self.round_completed_early = True
                 self.accepting_input = False
                 self.round_done_event.set()
+            elif len(self.registered_units) > 1:
+                # Update live Ready X/Y counter & standings while waiting on teammates
+                asyncio.create_task(self._refresh_active_embed_safe())
 
     def build_registration_embed(self, end_ts: int, closed: bool = False) -> discord.Embed:
         count = len(self.registered_units)
@@ -538,10 +783,24 @@ class MobEncounter:
             ),
             color=self.cfg["color"],
         )
+        sprite_url = get_boss_sprite_url(self.tier_key)
+        if sprite_url:
+            embed.set_thumbnail(url=sprite_url)
         embed.set_footer(
             text="Next target word appears immediately once all registered units type it (or when the timer expires)."
         )
         return embed
+
+    def format_live_standings(self) -> str | None:
+        if not self.participants:
+            return None
+        ranked = sorted(
+            self.participants.values(),
+            key=lambda p: (p["damage"], p["words"]),
+            reverse=True,
+        )[:3]
+        parts = [f"#{i} **{p['name']}** ({p['damage']})" for i, p in enumerate(ranked, start=1)]
+        return "**Damage Leaders:** " + " • ".join(parts)
 
     def build_round_embed(self, prev_summary: str | None) -> discord.Embed:
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
@@ -557,11 +816,29 @@ class MobEncounter:
             hp_line += f" `(-{self.last_turn_damage})`"
 
         desc_parts = [f"**Boss HP**\n{hp_line}"]
+
+        standings = self.format_live_standings()
+        if standings:
+            desc_parts.append(standings)
+
         if prev_summary:
             desc_parts.append(prev_summary)
 
+        timer_line = (
+            f"Expires <t:{self.round_end_unix}:R>"
+            if self.round_end_unix > 0
+            else f"Max {self.cfg['round_seconds']}s"
+        )
+        squad_count = len(self.registered_units)
+        ready_count = len(set(self.registered_units.keys()) & self.round_submitted_ids)
+        status_meta = (
+            f"{timer_line} • Ready: `{ready_count}/{squad_count}`"
+            if squad_count > 1
+            else timer_line
+        )
+
         desc_parts.append(
-            f"**TARGET DIRECTIVE (TYPE NOW):**\n"
+            f"**TARGET DIRECTIVE (TYPE NOW)** — {status_meta}\n"
             f"### > {obfuscate_word(self.current_word)}"
         )
 
@@ -570,37 +847,55 @@ class MobEncounter:
             description="\n\n".join(desc_parts),
             color=color,
         )
-        squad_count = len(self.registered_units)
+        sprite_url = get_boss_sprite_url(self.tier_key)
+        if sprite_url:
+            embed.set_thumbnail(url=sprite_url)
         embed.set_footer(
             text=(
-                f"Active Squad: {squad_count} • Timer: {self.cfg['round_seconds']}s • "
+                f"Active Squad: {squad_count} • "
                 "Next word drops as soon as everyone types"
             )
         )
         return embed
 
     def format_round_summary(self) -> str:
+        # ANSI terminal-styled combat log (clean monospace with color accents)
         if not self.round_hits:
-            note = "`[LOG] No valid hits landed.`"
+            lines = ["\u001b[0;37m[LOG] No valid hits landed.\u001b[0m"]
             if self.paste_blocked_count > 0:
-                note += f"\n`[SECURITY] {self.paste_blocked_count} copy-paste attempt(s) rejected.`"
-            return note
+                lines.append(
+                    f"\u001b[1;31m[SECURITY] {self.paste_blocked_count} copy-paste attempt(s) rejected.\u001b[0m"
+                )
+            return "```ansi\n" + "\n".join(lines) + "\n```"
 
         total_dmg = sum(h["damage"] for h in self.round_hits)
-        lines = [f"**Last Strike (`-{total_dmg} HP`):**"]
+        lines = [f"\u001b[1;36mLAST STRIKE  -{total_dmg} HP\u001b[0m"]
+        rank_colors = {1: "\u001b[1;33m", 2: "\u001b[1;37m", 3: "\u001b[0;36m"}
         for hit in self.round_hits[:3]:
             tag = {1: "1ST", 2: "2ND", 3: "3RD"}[hit["rank"]]
+            c = rank_colors[hit["rank"]]
             lines.append(
-                f"`[{tag}]` **{hit['name']}** — **{hit['damage']} DMG** "
-                f"({hit['elapsed']:.2f}s)"
+                f"{c}[{tag}]\u001b[0m {hit['name']}  "
+                f"\u001b[1;32m-{hit['damage']} HP\u001b[0m  "
+                f"\u001b[0;37m({hit['elapsed']:.2f}s)\u001b[0m"
             )
         extra = len(self.round_hits) - 3
         if extra > 0:
             extra_dmg = sum(h["damage"] for h in self.round_hits[3:])
-            lines.append(f"`[+]` {extra} other unit(s) dealt {extra_dmg} DMG.")
+            lines.append(
+                f"\u001b[0;37m[+] {extra} other unit(s) dealt -{extra_dmg} HP\u001b[0m"
+            )
         if self.paste_blocked_count > 0:
-            lines.append(f"`[SECURITY]` {self.paste_blocked_count} copy-paste attempt(s) blocked.")
-        return "\n".join(lines)
+            lines.append(
+                f"\u001b[1;31m[SECURITY] {self.paste_blocked_count} copy-paste attempt(s) blocked\u001b[0m"
+            )
+        return "```ansi\n" + "\n".join(lines) + "\n```"
+
+    async def _send_with_sprite(self, **kwargs) -> discord.Message:
+        sprite_file, _ = get_boss_sprite(self.tier_key)
+        if sprite_file is not None:
+            kwargs["file"] = sprite_file
+        return await self.channel.send(**kwargs)
 
     async def run(
         self,
@@ -619,7 +914,7 @@ class MobEncounter:
                 end_ts = int(time.time()) + REGISTRATION_SECONDS
                 self.registration_open = True
                 reg_view = RegistrationView(self, end_ts)
-                status_msg = await self.channel.send(
+                status_msg = await self._send_with_sprite(
                     content=ping_content,
                     embed=self.build_registration_embed(end_ts),
                     view=reg_view,
@@ -635,22 +930,16 @@ class MobEncounter:
                         status_msg,
                         reason=f"No units registered during the {REGISTRATION_SECONDS}s interception window.",
                         clear_view=reg_view,
+                        auto_delete_after=EMPTY_ESCAPE_DELETE_SECONDS,
                     )
                     return
 
                 self.apply_squad_scaling()
-                try:
-                    await status_msg.edit(
-                        embed=self.build_registration_embed(end_ts, closed=True),
-                        view=reg_view,
-                    )
-                except discord.HTTPException:
-                    pass
 
-            prev_summary: str | None = None
+            self.prev_summary = None
             last_round_had_hits = True
 
-            # 2. Combat waves
+            # 2. Active boss combat prompts
             while self.round_num < self.cfg["max_rounds"] and self.hp > 0:
                 self.round_num += 1
                 self.current_word = self.pick_word()
@@ -660,22 +949,30 @@ class MobEncounter:
                 self.paste_blocked_count = 0
                 self.round_done_event.clear()
                 self.round_start_ts = time.monotonic()
+                self.round_end_unix = int(time.time()) + self.cfg["round_seconds"]
                 self.accepting_input = True
 
-                embed = self.build_round_embed(prev_summary)
+                embed = self.build_round_embed(self.prev_summary)
                 if status_msg is None or last_round_had_hits:
+                    old_msg = status_msg
                     send_ping = ping_content if (status_msg is None and skip_countdown) else None
-                    status_msg = await self.channel.send(
+                    status_msg = await self._send_with_sprite(
                         content=send_ping,
                         embed=embed,
                         allowed_mentions=discord.AllowedMentions(roles=True),
                     )
+                    self.active_msg = status_msg
+                    # Auto-tidy the previous prompt / registration embed so only 1 boss card stays active
+                    if old_msg is not None:
+                        asyncio.create_task(self._delete_safe(old_msg))
                 else:
-                    # Quiet channel: edit in-place instead of spamming new embeds
+                    # Quiet channel: edit in-place instead of posting a new embed
                     try:
                         await status_msg.edit(embed=embed)
+                        self.active_msg = status_msg
                     except discord.HTTPException:
-                        status_msg = await self.channel.send(embed=embed)
+                        status_msg = await self._send_with_sprite(embed=embed)
+                        self.active_msg = status_msg
 
                 try:
                     await asyncio.wait_for(
@@ -688,7 +985,7 @@ class MobEncounter:
                 self.accepting_input = False
 
                 if self.hp <= 0:
-                    await self.finish_victory()
+                    await self.finish_victory(status_msg)
                     return
 
                 # Drop AFK units after 2 consecutive missed prompts so active players aren't stalled
@@ -702,7 +999,7 @@ class MobEncounter:
                             self.registered_units.pop(uid, None)
 
                 self.last_turn_damage = sum(h["damage"] for h in self.round_hits)
-                prev_summary = self.format_round_summary()
+                self.prev_summary = self.format_round_summary()
                 if self.round_hits:
                     self.idle_rounds = 0
                     last_round_had_hits = True
@@ -712,7 +1009,11 @@ class MobEncounter:
                     self.idle_rounds += 1
                     last_round_had_hits = False
                     if self.idle_rounds >= self.cfg["idle_retreat_rounds"]:
-                        await self.finish_retreat(status_msg, reason="No operator response.")
+                        await self.finish_retreat(
+                            status_msg,
+                            reason="No operator response.",
+                            auto_delete_after=EMPTY_ESCAPE_DELETE_SECONDS if not self.participants else 0,
+                        )
                         return
 
             # Boss escaped after hitting max turns
@@ -721,12 +1022,14 @@ class MobEncounter:
             self.active = False
             self.registration_open = False
             self.accepting_input = False
+            self.active_msg = None
 
     async def finish_retreat(
         self,
         status_msg: discord.Message | None,
         reason: str,
         clear_view: discord.ui.View | None = None,
+        auto_delete_after: int = 0,
     ):
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
         embed = discord.Embed(
@@ -739,16 +1042,32 @@ class MobEncounter:
             ),
             color=discord.Color.dark_grey(),
         )
-        embed.set_footer(text="CASI sensors returning to standby.")
+        sprite_url = get_boss_sprite_url(self.tier_key)
+        if sprite_url:
+            embed.set_thumbnail(url=sprite_url)
+        footer_text = (
+            f"CASI sensors returning to standby • Auto-clearing in {auto_delete_after}s"
+            if auto_delete_after > 0
+            else "CASI sensors returning to standby."
+        )
+        embed.set_footer(text=footer_text)
+
+        final_msg: discord.Message | None = None
         if status_msg and not self.participants:
             try:
                 await status_msg.edit(embed=embed, view=clear_view)
-                return
+                final_msg = status_msg
             except discord.HTTPException:
-                pass
-        await self.channel.send(embed=embed)
+                final_msg = await self._send_with_sprite(embed=embed)
+        else:
+            if status_msg is not None:
+                asyncio.create_task(self._delete_safe(status_msg))
+            final_msg = await self._send_with_sprite(embed=embed)
 
-    async def finish_victory(self):
+        if auto_delete_after > 0 and final_msg is not None:
+            asyncio.create_task(self._delete_safe(final_msg, delay=auto_delete_after))
+
+    async def finish_victory(self, status_msg: discord.Message | None = None):
         data = load_combat_data()
 
         # Rank participants by total damage dealt (tiebreak by hit count)
@@ -880,8 +1199,14 @@ class MobEncounter:
                 inline=False,
             )
 
-        embed.set_footer(text="Use /leaderboard and /stats to check rankings and progress.")
-        await self.channel.send(embed=embed)
+        sprite_url = get_boss_sprite_url(self.tier_key)
+        if sprite_url:
+            embed.set_thumbnail(url=sprite_url)
+
+        embed.set_footer(text="Click below to inspect your stats or switch leaderboards privately.")
+        if status_msg is not None:
+            asyncio.create_task(self._delete_safe(status_msg))
+        await self._send_with_sprite(embed=embed, view=PostFightView())
 
 
 def pick_random_tier() -> str:
@@ -906,6 +1231,7 @@ class GameBot(commands.Bot):
 
     async def setup_hook(self):
         self.add_view(RoleView())
+        self.add_view(PostFightView())
         if not daily_title_reset.is_running():
             daily_title_reset.start()
         if self.spawner_task is None or self.spawner_task.done():
@@ -1121,67 +1447,8 @@ async def leaderboard(
         return
 
     mode = scope.value if scope else "alltime"
-    data = load_combat_data()
-    today = str(date.today())
-
-    if mode == "daily":
-        entries = [
-            e for e in data.values()
-            if e.get("daily_date") == today and e.get("daily_xp", 0) > 0
-        ]
-        if not entries:
-            await interaction.response.send_message(
-                "No threats neutralized today yet. Wait for the next spawn to claim #1!"
-            )
-            return
-        ranked = sorted(entries, key=lambda x: x["daily_xp"], reverse=True)[:10]
-        title = f"📅 CASI Daily Leaderboard ({today})"
-        lines = [
-            f"{ {1: '🥇', 2: '🥈', 3: '🥉'}.get(i, f'`#{i:02d}`') } **{e['name']}** — **{e['daily_xp']} XP** "
-            f"*(Kills today: {e.get('daily_kills', 0)})*"
-            for i, e in enumerate(ranked, start=1)
-        ]
-        footer = "Daily XP resets every day at midnight."
-
-    elif mode == "damage":
-        entries = [e for e in data.values() if e.get("total_damage", 0) > 0]
-        if not entries:
-            await interaction.response.send_message("No damage records logged yet.")
-            return
-        ranked = sorted(entries, key=lambda x: x["total_damage"], reverse=True)[:10]
-        title = "💥 CASI Most Damage Leaderboard"
-        lines = [
-            f"{ {1: '🥇', 2: '🥈', 3: '🥉'}.get(i, f'`#{i:02d}`') } **{e['name']}** — **{e['total_damage']:,} DMG** "
-            f"*(Kills: {e.get('kills', 0)} • Best Hit: {e.get('best_hit', 0)} DMG)*"
-            for i, e in enumerate(ranked, start=1)
-        ]
-        footer = "Total damage applied across all boss fights."
-
-    else:
-        entries = [e for e in data.values() if e.get("xp", 0) > 0]
-        if not entries:
-            await interaction.response.send_message("No combat records logged yet.")
-            return
-        ranked = sorted(entries, key=lambda x: x["xp"], reverse=True)[:10]
-        title = "🏆 CASI All-Time XP Leaderboard"
-        lines = []
-        for i, e in enumerate(ranked, start=1):
-            rank_title, _, _, _ = get_rank_info(e["xp"])
-            short_rank = rank_title.split("//")[-1].strip()
-            prefix = {1: "🥇", 2: "🥈", 3: "🥉"}.get(i, f"`#{i:02d}`")
-            lines.append(
-                f"{prefix} **{e['name']}** — **{e['xp']:,} XP** "
-                f"`[{short_rank}]` *(Kills: {e.get('kills', 0)} • Top DMG: {e.get('mvps', 0)})*"
-            )
-        footer = "Earn XP by intercepting threats in this channel."
-
-    embed = discord.Embed(
-        title=title,
-        description="\n".join(lines),
-        color=discord.Color.gold(),
-    )
-    embed.set_footer(text=footer)
-    await interaction.response.send_message(embed=embed)
+    embed = build_leaderboard_embed(mode, load_combat_data())
+    await interaction.response.send_message(embed=embed, view=LeaderboardView(mode))
 
 
 @bot.tree.command(name="stats", description="Inspect an operator's XP, rank, streak, and combat records")
@@ -1194,69 +1461,12 @@ async def stats(interaction: discord.Interaction, player: discord.Member | None 
         return
 
     target = player or interaction.user
-    data = load_combat_data()
-    uid = str(target.id)
-
-    if uid not in data:
+    embed = build_stats_embed(target, load_combat_data())
+    if not embed:
         await interaction.response.send_message(
             f"**{target.display_name}** has no combat records yet.", ephemeral=True
         )
         return
-
-    p = data[uid]
-    xp = p.get("xp", 0)
-    rank_title, next_thresh, next_title, cur_thresh = get_rank_info(xp)
-
-    if next_thresh is not None:
-        prog_bar = make_bar(xp - cur_thresh, next_thresh - cur_thresh, length=12)
-        rank_progress = f"`{prog_bar}` {xp:,} / {next_thresh:,} XP to **{next_title}**"
-    else:
-        rank_progress = f"`{make_bar(1, 1, length=12)}` **MAX CLEARANCE REACHED** ({xp:,} XP)"
-
-    today = str(date.today())
-    daily_xp = p.get("daily_xp", 0) if p.get("daily_date") == today else 0
-    daily_kills = p.get("daily_kills", 0) if p.get("daily_date") == today else 0
-    cur_streak = effective_streak(p)
-    streak_pct = min(25, max(0, (cur_streak - 1) * 5))
-
-    embed = discord.Embed(
-        title=f"🤖 Operator Diagnostics — {target.display_name}",
-        description=f"**Clearance:** `{rank_title}`\n{rank_progress}",
-        color=discord.Color.blurple(),
-    )
-    embed.set_thumbnail(url=target.display_avatar.url)
-
-    embed.add_field(
-        name="✨ Experience & Streak",
-        value=(
-            f"**All-Time XP:** {xp:,}\n"
-            f"**Today:** {daily_xp:,} XP *(Kills: {daily_kills})*\n"
-            f"🔥 **Daily Streak:** {cur_streak} day(s) *(Best: {p.get('best_streak', 0)}d • Bonus: +{streak_pct}%)*"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="⚔️ Combat Metrics",
-        value=(
-            f"**Bosses Defeated:** {p.get('kills', 0)}\n"
-            f"**Total Damage:** {p.get('total_damage', 0):,} DMG\n"
-            f"**Strongest Hit:** {p.get('best_hit', 0)} DMG"
-        ),
-        inline=True,
-    )
-    embed.add_field(
-        name="🏆 Honors",
-        value=(
-            f"**Top Damage (#1):** {p.get('mvps', 0)}\n"
-            f"**Top-3 Damage:** {p.get('top3_hits', 0)}\n"
-            f"**Last Hits:** {p.get('last_hits', 0)}"
-        ),
-        inline=True,
-    )
-
-    badges = p.get("badges", [])
-    badge_text = " ".join(f"`{b}`" for b in badges) if badges else "*None earned yet*"
-    embed.add_field(name="🎖️ Earned Titles", value=badge_text, inline=False)
 
     await interaction.response.send_message(embed=embed)
 
