@@ -619,6 +619,7 @@ class MobEncounter:
         self.round_end_unix: int = 0
         self.round_hits: list[dict] = []
         self.round_submitted_ids: set[int] = set()
+        self.round_player_msgs: list[discord.Message] = []
         self.round_completed_early: bool = False
         self.last_turn_damage: int = 0
         self.paste_blocked_count: int = 0
@@ -649,6 +650,18 @@ class MobEncounter:
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             pass
 
+    async def _cleanup_player_msgs(self, msgs: list[discord.Message]):
+        if not msgs:
+            return
+        if len(msgs) >= 2:
+            try:
+                await self.channel.delete_messages(msgs)
+                return
+            except (discord.HTTPException, discord.Forbidden, AttributeError):
+                pass
+        for msg in msgs:
+            await self._delete_safe(msg)
+
     async def _refresh_active_embed_safe(self):
         msg = self.active_msg
         if msg is None or not self.accepting_input or self.round_done_event.is_set():
@@ -678,6 +691,9 @@ class MobEncounter:
             return
         if message.author.bot or message.channel.id != self.channel.id:
             return
+
+        # Track player messages sent during the prompt so they are cleaned up when it ends
+        self.round_player_msgs.append(message)
 
         # Anti-copy-paste check
         if ZERO_WIDTH in message.content:
@@ -799,8 +815,8 @@ class MobEncounter:
             key=lambda p: (p["damage"], p["words"]),
             reverse=True,
         )[:3]
-        parts = [f"#{i} **{p['name']}** ({p['damage']})" for i, p in enumerate(ranked, start=1)]
-        return "**Damage Leaders:** " + " • ".join(parts)
+        parts = [f"#{i} {p['name']} ({p['damage']})" for i, p in enumerate(ranked, start=1)]
+        return "-# Damage Leaders: " + " • ".join(parts)
 
     def build_round_embed(self, prev_summary: str | None) -> discord.Embed:
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
@@ -815,15 +831,6 @@ class MobEncounter:
         if self.last_turn_damage > 0:
             hp_line += f" `(-{self.last_turn_damage})`"
 
-        desc_parts = [f"**Boss HP**\n{hp_line}"]
-
-        standings = self.format_live_standings()
-        if standings:
-            desc_parts.append(standings)
-
-        if prev_summary:
-            desc_parts.append(prev_summary)
-
         timer_line = (
             f"Expires <t:{self.round_end_unix}:R>"
             if self.round_end_unix > 0
@@ -837,10 +844,18 @@ class MobEncounter:
             else timer_line
         )
 
-        desc_parts.append(
-            f"**TARGET DIRECTIVE (TYPE NOW)** — {status_meta}\n"
-            f"### > {obfuscate_word(self.current_word)}"
-        )
+        # Put Boss HP + HUGE highlighted target word first so your eyes lock onto it immediately
+        desc_parts = [
+            f"{hp_line}",
+            f"**TYPE NOW** — {status_meta}\n> # {obfuscate_word(self.current_word)}",
+        ]
+
+        if prev_summary:
+            desc_parts.append(prev_summary)
+
+        standings = self.format_live_standings()
+        if standings:
+            desc_parts.append(standings)
 
         embed = discord.Embed(
             title=f"[{self.cfg['code']}] {self.cfg['name']}",
@@ -935,6 +950,13 @@ class MobEncounter:
                     return
 
                 self.apply_squad_scaling()
+                try:
+                    await status_msg.edit(
+                        embed=self.build_registration_embed(end_ts, closed=True),
+                        view=reg_view,
+                    )
+                except discord.HTTPException:
+                    pass
 
             self.prev_summary = None
             last_round_had_hits = True
@@ -945,6 +967,7 @@ class MobEncounter:
                 self.current_word = self.pick_word()
                 self.round_hits = []
                 self.round_submitted_ids = set()
+                self.round_player_msgs = []
                 self.round_completed_early = False
                 self.paste_blocked_count = 0
                 self.round_done_event.clear()
@@ -954,7 +977,6 @@ class MobEncounter:
 
                 embed = self.build_round_embed(self.prev_summary)
                 if status_msg is None or last_round_had_hits:
-                    old_msg = status_msg
                     send_ping = ping_content if (status_msg is None and skip_countdown) else None
                     status_msg = await self._send_with_sprite(
                         content=send_ping,
@@ -962,9 +984,6 @@ class MobEncounter:
                         allowed_mentions=discord.AllowedMentions(roles=True),
                     )
                     self.active_msg = status_msg
-                    # Auto-tidy the previous prompt / registration embed so only 1 boss card stays active
-                    if old_msg is not None:
-                        asyncio.create_task(self._delete_safe(old_msg))
                 else:
                     # Quiet channel: edit in-place instead of posting a new embed
                     try:
@@ -984,8 +1003,14 @@ class MobEncounter:
 
                 self.accepting_input = False
 
+                # Remove player-typed messages from this prompt so boss HP progression stays clean
+                msgs_to_clear = list(self.round_player_msgs)
+                self.round_player_msgs = []
+                if msgs_to_clear:
+                    asyncio.create_task(self._cleanup_player_msgs(msgs_to_clear))
+
                 if self.hp <= 0:
-                    await self.finish_victory(status_msg)
+                    await self.finish_victory()
                     return
 
                 # Drop AFK units after 2 consecutive missed prompts so active players aren't stalled
@@ -1060,14 +1085,12 @@ class MobEncounter:
             except discord.HTTPException:
                 final_msg = await self._send_with_sprite(embed=embed)
         else:
-            if status_msg is not None:
-                asyncio.create_task(self._delete_safe(status_msg))
             final_msg = await self._send_with_sprite(embed=embed)
 
         if auto_delete_after > 0 and final_msg is not None:
             asyncio.create_task(self._delete_safe(final_msg, delay=auto_delete_after))
 
-    async def finish_victory(self, status_msg: discord.Message | None = None):
+    async def finish_victory(self):
         data = load_combat_data()
 
         # Rank participants by total damage dealt (tiebreak by hit count)
@@ -1204,8 +1227,6 @@ class MobEncounter:
             embed.set_thumbnail(url=sprite_url)
 
         embed.set_footer(text="Click below to inspect your stats or switch leaderboards privately.")
-        if status_msg is not None:
-            asyncio.create_task(self._delete_safe(status_msg))
         await self._send_with_sprite(embed=embed, view=PostFightView())
 
 
