@@ -54,6 +54,7 @@ def register_commands(bot):
     @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(
         tier="Threat tier to spawn, a random mob is picked in it (leave empty for random)",
+        mob="Specific threat to spawn (overrides tier)",
         skip_countdown="Skip the 20s Join Fight registration window and start combat solo immediately",
     )
     @app_commands.choices(
@@ -68,6 +69,7 @@ def register_commands(bot):
     async def spawn_mob(
         interaction: discord.Interaction,
         tier: app_commands.Choice[str] | None = None,
+        mob: str | None = None,
         skip_countdown: bool = False,
     ):
         if interaction.channel_id != config.PUZZLE_CHANNEL_ID:
@@ -77,12 +79,19 @@ def register_commands(bot):
             )
             return
 
+        if mob is not None and config.find_mob(mob) is None:
+            await interaction.response.send_message(
+                f"Unknown threat `{mob}`. Pick one from the list.", ephemeral=True
+            )
+            return
+
         tier_key = None if (tier is None or tier.value == "random") else tier.value
         started, info = await bot.start_encounter(
             interaction.channel,
             tier_key=tier_key,
             skip_countdown=skip_countdown,
             initiator=interaction.user,
+            mob_key=mob,
         )
         if not started:
             await interaction.response.send_message(info, ephemeral=True)
@@ -92,6 +101,23 @@ def register_commands(bot):
         await interaction.response.send_message(
             f"🚨 Spawn initiated: **{mob['name']}** (`{tier_key}`-tier).", ephemeral=True
         )
+
+    @spawn_mob.autocomplete("mob")
+    async def spawn_mob_autocomplete(
+        interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        # Only list threats from the chosen tier, if one was picked
+        chosen_tier = getattr(interaction.namespace, "tier", None)
+        query = current.lower()
+        choices = []
+        for tier_key, tier in config.THREAT_TIERS.items():
+            if chosen_tier not in (None, "random") and tier_key != chosen_tier:
+                continue
+            for mob_key, mob in tier["mobs"].items():
+                label = f"{tier['label']}: {mob['name']}"
+                if query in label.lower() or query in mob_key:
+                    choices.append(app_commands.Choice(name=label, value=mob_key))
+        return choices[:25]  # Discord shows at most 25 suggestions
 
     @bot.tree.command(
         name="leaderboard",

@@ -72,12 +72,13 @@ class GameBot(commands.Bot):
         tier_key: str | None = None,
         skip_countdown: bool = False,
         initiator: discord.Member | None = None,
+        mob_key: str | None = None,
     ) -> tuple[bool, str]:
         async with self.encounter_lock:
             if self.active_encounter and self.active_encounter.active:
                 return False, "A threat encounter is already active in this channel."
 
-            mob_key = pick_random_mob(tier_key)
+            mob_key = mob_key or pick_random_mob(tier_key)
             if mob_key is None:
                 if tier_key:
                     return False, f"Tier {tier_key} has no threats yet."
