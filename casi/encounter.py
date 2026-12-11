@@ -617,11 +617,11 @@ class MobEncounter:
         payout_rows.sort(key=lambda r: (r["damage"], r["xp"]), reverse=True)
 
         medals = {1: "🥇", 2: "🥈", 3: "🥉"}
-        top3_parts = [
+        top3_lines = [
             f"{medals[idx]} {p['name']} (`{p['damage']} DMG` • `+{top3_xp_table[idx - 1]} XP`)"
             for idx, (_, p) in enumerate(ranked_by_dmg[:3], start=1)
         ]
-        top_damage_text = " • ".join(top3_parts)
+        top_damage_text = "\n".join(top3_lines)
 
         finisher_name = (
             self.participants[self.last_hitter_id]["name"]
@@ -646,7 +646,7 @@ class MobEncounter:
             description=(
                 f"**Boss HP**\n"
                 f"{empty_bar} **0/{self.max_hp} HP** `(0%)`\n\n"
-                f"🏆 **Most Damage:** {top_damage_text}\n"
+                f"🏆 **Most Damage:**\n{top_damage_text}\n\n"
                 f"⚡ **Last Hit:** {finisher_name} (`+{last_hit_xp} XP`)\n"
                 f"🎁 **Participation Base:** `+{consolation_xp} XP`"
             ),
