@@ -15,8 +15,8 @@ from casi.storage import (
 )
 from casi.ui import (
     PostFightView,
-    get_boss_sprite,
-    get_boss_sprite_url,
+    get_threat_sprite,
+    get_threat_sprite_url,
     make_hp_bar,
     obfuscate_word,
 )
@@ -96,7 +96,7 @@ class MobEncounter:
 
         # Per-player fight stats: uid -> dict
         self.participants: dict[int, dict] = {}
-        self.last_hitter_id: int | None = None
+        self.first_hitter_id: int | None = None
         self.round_done_event = asyncio.Event()
         self.input_lock = asyncio.Lock()
 
@@ -142,7 +142,7 @@ class MobEncounter:
         if message.author.bot or message.channel.id != self.channel.id:
             return
 
-        # Keep player messages visible during/after this fight, and clear them when the next boss spawns
+        # Keep player messages visible during/after this fight, and clear them when the next threat spawns
         self._track_msg(message)
 
         if not self.accepting_input:
@@ -187,6 +187,8 @@ class MobEncounter:
             damage = max(15, round(18 + speed_score * 0.55))
 
             self.hp = max(0, self.hp - damage)
+            if self.first_hitter_id is None:
+                self.first_hitter_id = uid
 
             pstat = self.participants.setdefault(
                 uid,
@@ -214,7 +216,6 @@ class MobEncounter:
             )
 
             if self.hp <= 0:
-                self.last_hitter_id = uid
                 self.accepting_input = False
                 self.round_done_event.set()
             elif self.registered_units and set(self.registered_units.keys()).issubset(
@@ -246,15 +247,15 @@ class MobEncounter:
         embed = discord.Embed(
             title=f"🚨 [THREAT DETECTED] {self.cfg['name']} ({self.cfg['code']})",
             description=(
-                f"Hostile boss approaching Albetri perimeter.\n"
+                f"Hostile threat approaching Albetri perimeter.\n"
                 f"{status_line}\n\n"
-                f"**Boss HP**\n"
+                f"**Threat HP**\n"
                 f"{hp_bar} **{self.hp}/{self.max_hp}** `({pct}%)`\n\n"
                 f"{squad_text}"
             ),
             color=self.cfg["color"],
         )
-        sprite_url = get_boss_sprite_url(self.tier_key)
+        sprite_url = get_threat_sprite_url(self.tier_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
         embed.set_footer(
@@ -299,7 +300,7 @@ class MobEncounter:
             else timer_line
         )
 
-        # Boss HP + large H1 highlighted word first so eyes lock onto it immediately
+        # Threat HP + large H1 highlighted word first so eyes lock onto it immediately
         desc_parts = [
             f"{hp_line}",
             f"**TYPE NOW** — {status_meta}\n> # {obfuscate_word(self.current_word)}",
@@ -317,7 +318,7 @@ class MobEncounter:
             description="\n\n".join(desc_parts),
             color=color,
         )
-        sprite_url = get_boss_sprite_url(self.tier_key)
+        sprite_url = get_threat_sprite_url(self.tier_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
         embed.set_footer(
@@ -362,7 +363,7 @@ class MobEncounter:
         return "```ansi\n" + "\n".join(lines) + "\n```"
 
     async def _send_with_sprite(self, **kwargs) -> discord.Message:
-        sprite_file, _ = get_boss_sprite(self.tier_key)
+        sprite_file, _ = get_threat_sprite(self.tier_key)
         if sprite_file is not None:
             kwargs["file"] = sprite_file
         msg = await self.channel.send(**kwargs)
@@ -422,7 +423,7 @@ class MobEncounter:
             self.prev_summary = None
             last_round_had_hits = True
 
-            # 2. Active boss combat prompts
+            # 2. Active threat combat prompts
             while self.round_num < self.cfg["max_rounds"] and self.hp > 0:
                 self.round_num += 1
                 self.current_word = self.pick_word()
@@ -493,8 +494,8 @@ class MobEncounter:
                         )
                         return
 
-            # Boss escaped after hitting max turns
-            await self.finish_retreat(status_msg, reason="Boss escaped past the outer perimeter.")
+            # Threat escaped after hitting max turns
+            await self.finish_retreat(status_msg, reason="Threat escaped past the outer perimeter.")
         finally:
             self.active = False
             self.registration_open = False
@@ -509,7 +510,7 @@ class MobEncounter:
     ):
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
         embed = discord.Embed(
-            title=f"💨 [BOSS ESCAPED] {self.cfg['name']}",
+            title=f"💨 [THREAT ESCAPED] {self.cfg['name']}",
             description=(
                 f"{reason}\n\n"
                 f"**Remaining HP**\n"
@@ -518,10 +519,10 @@ class MobEncounter:
             ),
             color=discord.Color.dark_grey(),
         )
-        sprite_url = get_boss_sprite_url(self.tier_key)
+        sprite_url = get_threat_sprite_url(self.tier_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
-        embed.set_footer(text="CASI sensors returning to standby • Cleared on next boss spawn.")
+        embed.set_footer(text="CASI sensors returning to standby • Cleared on next threat spawn.")
 
         if status_msg and not self.participants:
             try:
@@ -547,7 +548,7 @@ class MobEncounter:
             top3_bonus_by_uid[uid] = top3_xp_table[idx]
 
         consolation_xp = self.cfg["consolation_xp"]
-        last_hit_xp = self.cfg["last_hit_xp"]
+        first_hit_xp = self.cfg["first_hit_xp"]
 
         payout_rows = []
         rank_ups = []
@@ -559,15 +560,15 @@ class MobEncounter:
             is_first_today, streak = update_streak_on_kill(player)
             dmg_rank = top3_rank_by_uid.get(uid)
             dmg_bonus_xp = top3_bonus_by_uid.get(uid, 0)
-            is_finisher = uid == self.last_hitter_id
+            is_first_hitter = uid == self.first_hitter_id
 
             raw_xp = consolation_xp + dmg_bonus_xp
-            if is_finisher:
-                raw_xp += last_hit_xp
+            if is_first_hitter:
+                raw_xp += first_hit_xp
 
             streak_bonus_pct = min(25, max(0, (streak - 1) * 5))
-            first_hit_pct = 50 if is_first_today else 0
-            total_mult = 1.0 + (streak_bonus_pct + first_hit_pct) / 100.0
+            daily_first_pct = 50 if is_first_today else 0
+            total_mult = 1.0 + (streak_bonus_pct + daily_first_pct) / 100.0
             final_xp = round(raw_xp * total_mult)
 
             player["xp"] += final_xp
@@ -581,8 +582,8 @@ class MobEncounter:
                 player["mvps"] += 1
             if dmg_rank is not None:
                 player["top3_hits"] += 1
-            if is_finisher:
-                player["last_hits"] += 1
+            if is_first_hitter:
+                player["first_hits"] += 1
 
             new_rank, _, _, _ = config.get_rank_info(player["xp"])
             if new_rank != old_rank:
@@ -591,10 +592,10 @@ class MobEncounter:
             tags = []
             if dmg_rank is not None:
                 tags.append(f"#{dmg_rank} DMG")
-            if is_finisher:
-                tags.append("LAST HIT")
+            if is_first_hitter:
+                tags.append("FIRST HIT")
             if is_first_today:
-                tags.append("1ST HIT +50%")
+                tags.append("DAILY 1ST +50%")
             if streak_bonus_pct > 0:
                 tags.append(f"STREAK {streak}D +{streak_bonus_pct}%")
 
@@ -623,9 +624,9 @@ class MobEncounter:
         ]
         top_damage_text = "\n".join(top3_lines)
 
-        finisher_name = (
-            self.participants[self.last_hitter_id]["name"]
-            if self.last_hitter_id in self.participants
+        first_hitter_name = (
+            self.participants[self.first_hitter_id]["name"]
+            if self.first_hitter_id in self.participants
             else "Unknown"
         )
 
@@ -642,12 +643,12 @@ class MobEncounter:
 
         empty_bar, _ = make_hp_bar(0, self.max_hp)
         embed = discord.Embed(
-            title=f"💀 [BOSS DEFEATED] {self.cfg['name']}",
+            title=f"💀 [THREAT DEFEATED] {self.cfg['name']}",
             description=(
-                f"**Boss HP**\n"
+                f"**Threat HP**\n"
                 f"{empty_bar} **0/{self.max_hp} HP** `(0%)`\n\n"
                 f"🏆 **Most Damage:**\n{top_damage_text}\n\n"
-                f"⚡ **Last Hit:** {finisher_name} (`+{last_hit_xp} XP`)\n"
+                f"⚡ **First Hit:** {first_hitter_name} (`+{first_hit_xp} XP`)\n"
                 f"🎁 **Participation Base:** `+{consolation_xp} XP`"
             ),
             color=discord.Color.green(),
@@ -661,7 +662,7 @@ class MobEncounter:
                 inline=False,
             )
 
-        sprite_url = get_boss_sprite_url(self.tier_key)
+        sprite_url = get_threat_sprite_url(self.tier_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
 

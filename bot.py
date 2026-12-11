@@ -77,7 +77,7 @@ class GameBot(commands.Bot):
             if self.active_encounter and self.active_encounter.active:
                 return False, "A threat encounter is already active in this channel."
 
-            # Clear the entire previous fight right as a new boss spawns
+            # Clear the entire previous fight right as a new threat spawns
             old_ids = list(self.previous_fight_msg_ids)
             self.previous_fight_msg_ids = []
             save_last_fight_msg_ids([])

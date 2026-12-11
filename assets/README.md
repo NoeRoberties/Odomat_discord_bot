@@ -1,6 +1,6 @@
-# Boss Sprites (`assets/`)
+# Threat Sprites (`assets/`)
 
-Drop pixel-art sprites for each boss tier in this folder and the bot will automatically display them as embed thumbnails during registration, combat, and end-of-fight reports.
+Drop pixel-art sprites for each threat tier in this folder and the bot will automatically display them as embed thumbnails during registration, combat, and end-of-fight reports.
 
 Supported filenames (`.png`, `.gif`, or `.webp` — animated pixel-art GIFs work too):
 - `drone.png` — **Class-I: Rogue Drone**

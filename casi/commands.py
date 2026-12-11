@@ -117,7 +117,7 @@ def register_commands(bot):
             app_commands.Choice(name="Random", value="random"),
             app_commands.Choice(name="Class-I: Rogue Drone", value="drone"),
             app_commands.Choice(name="Class-II: Dune Stalker", value="stalker"),
-            app_commands.Choice(name="Class-III: Corrupted Siege Core (Boss)", value="siege"),
+            app_commands.Choice(name="Class-III: Corrupted Siege Core", value="siege"),
         ]
     )
     async def spawn_mob(

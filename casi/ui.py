@@ -16,7 +16,7 @@ def make_bar(current: int, maximum: int, length: int = 14) -> str:
 
 
 def make_hp_bar(current: int, maximum: int, length: int = 12) -> tuple[str, int]:
-    """Returns a color-coded visual boss life bar and integer HP percentage."""
+    """Returns a color-coded visual threat life bar and integer HP percentage."""
     if maximum <= 0 or current <= 0:
         return "⬛" * length, 0
     ratio = max(0.0, min(1.0, current / maximum))
@@ -31,7 +31,7 @@ def obfuscate_word(word: str) -> str:
     return config.ZERO_WIDTH.join(word)
 
 
-def get_boss_sprite(tier_key: str) -> tuple[discord.File | None, str | None]:
+def get_threat_sprite(tier_key: str) -> tuple[discord.File | None, str | None]:
     """Load local pixel-art sprite from assets/<tier>.(png|gif|webp) if present."""
     for ext in ("png", "gif", "webp"):
         fname = f"{tier_key}.{ext}"
@@ -41,8 +41,8 @@ def get_boss_sprite(tier_key: str) -> tuple[discord.File | None, str | None]:
     return None, None
 
 
-def get_boss_sprite_url(tier_key: str) -> str | None:
-    """Return attachment:// URL if a sprite file exists for this boss tier."""
+def get_threat_sprite_url(tier_key: str) -> str | None:
+    """Return attachment:// URL if a sprite file exists for this threat tier."""
     for ext in ("png", "gif", "webp"):
         fname = f"{tier_key}.{ext}"
         if os.path.isfile(os.path.join(config.ASSETS_DIR, fname)):
@@ -114,7 +114,7 @@ def build_leaderboard_embed(mode: str, data: dict) -> discord.Embed:
     elif mode == "damage":
         entries = [e for e in data.values() if e.get("total_damage", 0) > 0]
         title = "💥 CASI Most Damage Leaderboard"
-        footer = "Total damage applied across all boss fights."
+        footer = "Total damage applied across all threat fights."
         if not entries:
             desc = "*No damage records logged yet.*"
         else:
@@ -188,7 +188,7 @@ def build_stats_embed(target: discord.abc.User, data: dict) -> discord.Embed | N
     embed.add_field(
         name="⚔️ Combat Metrics",
         value=(
-            f"**Bosses Defeated:** {p.get('kills', 0)}\n"
+            f"**Threats Defeated:** {p.get('kills', 0)}\n"
             f"**Total Damage:** {p.get('total_damage', 0):,} DMG\n"
             f"**Strongest Hit:** {p.get('best_hit', 0)} DMG"
         ),
@@ -199,7 +199,7 @@ def build_stats_embed(target: discord.abc.User, data: dict) -> discord.Embed | N
         value=(
             f"**Top Damage (#1):** {p.get('mvps', 0)}\n"
             f"**Top-3 Damage:** {p.get('top3_hits', 0)}\n"
-            f"**Last Hits:** {p.get('last_hits', 0)}"
+            f"**First Hits:** {p.get('first_hits', 0)}"
         ),
         inline=True,
     )
@@ -212,9 +212,9 @@ def build_stats_embed(target: discord.abc.User, data: dict) -> discord.Embed | N
 
 def build_game_guide_embed() -> discord.Embed:
     embed = discord.Embed(
-        title="How to Play — Boss Typing Game",
+        title="How to Play — Threat Interception",
         description=(
-            "A boss spawns randomly in this channel every **5–10 minutes**. "
+            "A threat spawns randomly in this channel every **5–10 minutes**. "
             "Work together to drop its HP bar to `0` by typing the shown words — and race for bonus XP."
         ),
         color=discord.Color.blurple(),
@@ -222,8 +222,8 @@ def build_game_guide_embed() -> discord.Embed:
     embed.add_field(
         name="How a Fight Works",
         value=(
-            f"1. **Join the Fight ({config.REGISTRATION_SECONDS}s):** Click **Join Fight** before the countdown ends (boss HP scales with squad size).\n"
-            "2. **Type the Word:** Type the displayed word or phrase in chat to damage the boss and drain its life bar.\n"
+            f"1. **Join the Fight ({config.REGISTRATION_SECONDS}s):** Click **Join Fight** before the countdown ends (threat HP scales with squad size).\n"
+            "2. **Type the Word:** Type the displayed word or phrase in chat to damage the threat and drain its life bar.\n"
             "3. **Type Faster, Deal More Damage:** The faster you type, the more damage you deal.\n"
             "4. **Instant Next Word:** A new word appears right away once every registered player has typed it (or when the timer runs out) — solo players flow continuously.\n"
             "5. **No Copy-Paste:** Copy-pasted words are automatically rejected."
@@ -233,9 +233,9 @@ def build_game_guide_embed() -> discord.Embed:
     embed.add_field(
         name="Rewards & XP",
         value=(
-            "• **Participation XP:** Everyone who lands at least 1 valid word gets base XP when the boss is defeated.\n"
-            "• **Top Damage & Last Hit:** Bonus XP for the 3 players dealing the most damage and for the one landing the killing blow.\n"
-            "• **Daily Bonuses:** **+50% XP** on your first hit each day, plus up to **+25% XP** for playing on consecutive days.\n"
+            "• **Participation XP:** Everyone who lands at least 1 valid word gets base XP when the threat is defeated.\n"
+            "• **Top Damage & First Hit:** Bonus XP for the 3 players dealing the most damage and for the one landing the first hit.\n"
+            "• **Daily Bonuses:** **+50% XP** on your first fight each day, plus up to **+25% XP** for playing on consecutive days.\n"
             "• **Ranks & Live Roles:** Earn XP to rank up and compete for live roles (**Daily XP #1**, **All-Time XP #1**, **Most Damage #1**)."
         ),
         inline=False,
@@ -249,7 +249,7 @@ def build_game_guide_embed() -> discord.Embed:
         ),
         inline=False,
     )
-    embed.set_footer(text="Want a ping when a boss spawns? Grab the Threat Alerts role in the rules channel.")
+    embed.set_footer(text="Want a ping when a threat spawns? Grab the Threat Alerts role in the rules channel.")
     return embed
 
 
@@ -286,7 +286,7 @@ class LeaderboardView(discord.ui.View):
 
 
 class PostFightView(discord.ui.View):
-    """Persistent quick-action buttons attached to boss defeat reports."""
+    """Persistent quick-action buttons attached to threat defeat reports."""
 
     def __init__(self):
         super().__init__(timeout=None)

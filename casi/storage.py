@@ -43,7 +43,7 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
     p.setdefault("xp", 0)
     p.setdefault("kills", 0)
     p.setdefault("mvps", 0)
-    p.setdefault("last_hits", 0)
+    p.setdefault("first_hits", 0)
     p.setdefault("words_typed", 0)
     p.setdefault("total_damage", 0)
     p.setdefault("best_hit", 0)

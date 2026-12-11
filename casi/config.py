@@ -75,7 +75,7 @@ MOB_TIERS = {
         "idle_retreat_rounds": 3,
         "consolation_xp": 4,
         "top3_damage_xp": (12, 7, 4),
-        "last_hit_xp": 8,
+        "first_hit_xp": 8,
         "color": discord.Color.orange(),
         "words": [
             "albetri", "sand", "core", "drone", "pulse", "scrap", "vault",
@@ -96,7 +96,7 @@ MOB_TIERS = {
         "idle_retreat_rounds": 3,
         "consolation_xp": 6,
         "top3_damage_xp": (20, 12, 6),
-        "last_hit_xp": 14,
+        "first_hit_xp": 14,
         "color": discord.Color.red(),
         "words": [
             "black sand", "override", "purge core", "sandstorm", "automaton",
@@ -110,7 +110,7 @@ MOB_TIERS = {
     },
     "siege": {
         "name": "CORRUPTED SIEGE CORE",
-        "code": "CLASS-III // BOSS",
+        "code": "CLASS-III // APEX",
         "weight": 12,
         "hp": 600,
         "round_seconds": 10,
@@ -118,7 +118,7 @@ MOB_TIERS = {
         "idle_retreat_rounds": 3,
         "consolation_xp": 10,
         "top3_damage_xp": (35, 22, 12),
-        "last_hit_xp": 25,
+        "first_hit_xp": 25,
         "color": discord.Color.dark_purple(),
         "words": [
             "terminate protocol", "breach outer wall", "critical overload",
