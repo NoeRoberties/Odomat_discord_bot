@@ -4,3 +4,5 @@ combat_data.json
 last_fight_msgs.json
 GEMINI.md
 ssh-CASI-key*
+__pycache__/
+*.pyc

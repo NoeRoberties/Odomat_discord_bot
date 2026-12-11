@@ -1,0 +1,658 @@
+import asyncio
+import random
+import time
+
+import discord
+
+from casi import config
+from casi.storage import (
+    get_player,
+    load_combat_data,
+    save_combat_data,
+    save_last_fight_msg_ids,
+    sync_server_titles,
+    update_streak_on_kill,
+)
+from casi.ui import (
+    PostFightView,
+    get_boss_sprite,
+    get_boss_sprite_url,
+    make_hp_bar,
+    obfuscate_word,
+)
+
+
+def pick_random_tier() -> str:
+    keys = list(config.MOB_TIERS.keys())
+    weights = [config.MOB_TIERS[k]["weight"] for k in keys]
+    return random.choices(keys, weights=weights, k=1)[0]
+
+
+class RegistrationView(discord.ui.View):
+    def __init__(self, encounter: "MobEncounter", end_ts: int):
+        super().__init__(timeout=config.REGISTRATION_SECONDS + 5)
+        self.encounter = encounter
+        self.end_ts = end_ts
+
+    def disable_all(self):
+        for item in self.children:
+            item.disabled = True
+
+    @discord.ui.button(label="Join Fight", style=discord.ButtonStyle.success)
+    async def join_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.encounter.registration_open:
+            await interaction.response.send_message(
+                "Registration window has closed.", ephemeral=True
+            )
+            return
+
+        uid = interaction.user.id
+        if uid in self.encounter.registered_units:
+            await interaction.response.send_message(
+                "You are already locked in for this interception.", ephemeral=True
+            )
+            return
+
+        self.encounter.registered_units[uid] = interaction.user.display_name
+        await interaction.response.edit_message(
+            embed=self.encounter.build_registration_embed(self.end_ts),
+            view=self,
+        )
+
+
+class MobEncounter:
+    def __init__(self, channel: discord.TextChannel, tier_key: str):
+        self.channel = channel
+        self.tier_key = tier_key
+        self.cfg = config.MOB_TIERS[tier_key]
+
+        self.max_hp: int = self.cfg["hp"]
+        self.hp: int = self.max_hp
+        self.round_num: int = 0
+        self.idle_rounds: int = 0
+        self.active: bool = True
+        self.registration_open: bool = False
+        self.accepting_input: bool = False
+
+        # Registered active squad: uid -> display_name
+        self.registered_units: dict[int, str] = {}
+        self.consecutive_misses: dict[int, int] = {}
+
+        self.current_word: str = ""
+        self.used_words: set[str] = set()
+        self.round_start_ts: float = 0.0
+        self.round_end_unix: int = 0
+        self.round_hits: list[dict] = []
+        self.round_submitted_ids: set[int] = set()
+        self.encounter_msg_ids: list[int] = []
+        self.round_completed_early: bool = False
+        self.last_turn_damage: int = 0
+        self.paste_blocked_count: int = 0
+        self.prev_summary: str | None = None
+        self.active_msg: discord.Message | None = None
+
+        # Per-player fight stats: uid -> dict
+        self.participants: dict[int, dict] = {}
+        self.last_hitter_id: int | None = None
+        self.round_done_event = asyncio.Event()
+        self.input_lock = asyncio.Lock()
+
+    def _track_msg(self, message: discord.Message):
+        if message.id not in self.encounter_msg_ids:
+            self.encounter_msg_ids.append(message.id)
+            save_last_fight_msg_ids(self.encounter_msg_ids)
+
+    @staticmethod
+    async def _react_safe(message: discord.Message, emoji: str):
+        try:
+            await message.add_reaction(emoji)
+        except (discord.HTTPException, discord.Forbidden):
+            pass
+
+    async def _refresh_active_embed_safe(self):
+        msg = self.active_msg
+        if msg is None or not self.accepting_input or self.round_done_event.is_set():
+            return
+        try:
+            await msg.edit(embed=self.build_round_embed(self.prev_summary))
+        except discord.HTTPException:
+            pass
+
+    def apply_squad_scaling(self):
+        squad_size = max(1, len(self.registered_units))
+        if squad_size > 1:
+            self.max_hp = round(self.cfg["hp"] * (1.0 + 0.45 * (squad_size - 1)))
+            self.hp = self.max_hp
+
+    def pick_word(self) -> str:
+        pool = [w for w in self.cfg["words"] if w not in self.used_words]
+        if not pool:
+            self.used_words.clear()
+            pool = list(self.cfg["words"])
+        choice = random.choice(pool)
+        self.used_words.add(choice)
+        return choice
+
+    async def handle_message(self, message: discord.Message):
+        if not self.active:
+            return
+        if message.author.bot or message.channel.id != self.channel.id:
+            return
+
+        # Keep player messages visible during/after this fight, and clear them when the next boss spawns
+        self._track_msg(message)
+
+        if not self.accepting_input:
+            return
+
+        # Anti-copy-paste check
+        if config.ZERO_WIDTH in message.content:
+            self.paste_blocked_count += 1
+            asyncio.create_task(self._react_safe(message, "🚫"))
+            return
+
+        cleaned = " ".join(message.content.strip().lower().split())
+        if cleaned != self.current_word.lower():
+            return
+
+        async with self.input_lock:
+            if not self.active or not self.accepting_input or self.hp <= 0:
+                return
+            uid = message.author.id
+            if uid in self.round_submitted_ids:
+                return
+
+            self.round_submitted_ids.add(uid)
+            asyncio.create_task(self._react_safe(message, "✅"))
+
+            # Auto-enroll late-joining operators so subsequent prompts track them too
+            self.registered_units[uid] = message.author.display_name
+            self.consecutive_misses[uid] = 0
+
+            elapsed = max(0.25, time.monotonic() - self.round_start_ts)
+            chars_per_min_words = (len(self.current_word) / 5.0) / (elapsed / 60.0)
+            speed_score = min(round(chars_per_min_words), 160)
+
+            rank_in_round = len(self.round_hits) + 1
+            damage = max(15, round(18 + speed_score * 0.55))
+
+            self.hp = max(0, self.hp - damage)
+
+            pstat = self.participants.setdefault(
+                uid,
+                {
+                    "name": message.author.display_name,
+                    "words": 0,
+                    "damage": 0,
+                    "best_hit": 0,
+                },
+            )
+            pstat["name"] = message.author.display_name
+            pstat["words"] += 1
+            pstat["damage"] += damage
+            if damage > pstat["best_hit"]:
+                pstat["best_hit"] = damage
+
+            self.round_hits.append(
+                {
+                    "uid": uid,
+                    "name": message.author.display_name,
+                    "rank": rank_in_round,
+                    "elapsed": elapsed,
+                    "damage": damage,
+                }
+            )
+
+            if self.hp <= 0:
+                self.last_hitter_id = uid
+                self.accepting_input = False
+                self.round_done_event.set()
+            elif self.registered_units and set(self.registered_units.keys()).issubset(
+                self.round_submitted_ids
+            ):
+                self.round_completed_early = True
+                self.accepting_input = False
+                self.round_done_event.set()
+            elif len(self.registered_units) > 1:
+                asyncio.create_task(self._refresh_active_embed_safe())
+
+    def build_registration_embed(self, end_ts: int, closed: bool = False) -> discord.Embed:
+        count = len(self.registered_units)
+        if count > 0:
+            names = ", ".join(f"**{n}**" for n in list(self.registered_units.values())[:15])
+            if count > 15:
+                names += f" *(+{count - 15} more)*"
+            squad_text = f"👥 **Registered Units ({count}):** {names}"
+        else:
+            squad_text = "👥 **Registered Units (0):** *Awaiting operators...*"
+
+        status_line = (
+            "⚔️ Registration closed — combat engaged."
+            if closed
+            else f"⏳ Click **Join Fight** to deploy. Combat starts <t:{end_ts}:R> (`{config.REGISTRATION_SECONDS}s` window)."
+        )
+        hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
+
+        embed = discord.Embed(
+            title=f"🚨 [THREAT DETECTED] {self.cfg['name']} ({self.cfg['code']})",
+            description=(
+                f"Hostile boss approaching Albetri perimeter.\n"
+                f"{status_line}\n\n"
+                f"**Boss HP**\n"
+                f"{hp_bar} **{self.hp}/{self.max_hp}** `({pct}%)`\n\n"
+                f"{squad_text}"
+            ),
+            color=self.cfg["color"],
+        )
+        sprite_url = get_boss_sprite_url(self.tier_key)
+        if sprite_url:
+            embed.set_thumbnail(url=sprite_url)
+        embed.set_footer(
+            text="Next target word appears immediately once all registered units type it (or when the timer expires)."
+        )
+        return embed
+
+    def format_live_standings(self) -> str | None:
+        if not self.participants:
+            return None
+        ranked = sorted(
+            self.participants.values(),
+            key=lambda p: (p["damage"], p["words"]),
+            reverse=True,
+        )[:3]
+        parts = [f"#{i} {p['name']} ({p['damage']})" for i, p in enumerate(ranked, start=1)]
+        return "-# Damage Leaders: " + " • ".join(parts)
+
+    def build_round_embed(self, prev_summary: str | None) -> discord.Embed:
+        hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
+        if pct <= 25:
+            color = discord.Color.red()
+        elif pct <= 50:
+            color = discord.Color.orange()
+        else:
+            color = self.cfg["color"]
+
+        hp_line = f"{hp_bar} **{self.hp}/{self.max_hp} HP** `({pct}%)`"
+        if self.last_turn_damage > 0:
+            hp_line += f" `(-{self.last_turn_damage})`"
+
+        timer_line = (
+            f"Expires <t:{self.round_end_unix}:R>"
+            if self.round_end_unix > 0
+            else f"Max {self.cfg['round_seconds']}s"
+        )
+        squad_count = len(self.registered_units)
+        ready_count = len(set(self.registered_units.keys()) & self.round_submitted_ids)
+        status_meta = (
+            f"{timer_line} • Ready: `{ready_count}/{squad_count}`"
+            if squad_count > 1
+            else timer_line
+        )
+
+        # Boss HP + large H1 highlighted word first so eyes lock onto it immediately
+        desc_parts = [
+            f"{hp_line}",
+            f"**TYPE NOW** — {status_meta}\n> # {obfuscate_word(self.current_word)}",
+        ]
+
+        if prev_summary:
+            desc_parts.append(prev_summary)
+
+        standings = self.format_live_standings()
+        if standings:
+            desc_parts.append(standings)
+
+        embed = discord.Embed(
+            title=f"[{self.cfg['code']}] {self.cfg['name']}",
+            description="\n\n".join(desc_parts),
+            color=color,
+        )
+        sprite_url = get_boss_sprite_url(self.tier_key)
+        if sprite_url:
+            embed.set_thumbnail(url=sprite_url)
+        embed.set_footer(
+            text=(
+                f"Active Squad: {squad_count} • "
+                "Next word drops as soon as everyone types"
+            )
+        )
+        return embed
+
+    def format_round_summary(self) -> str:
+        # ANSI terminal-styled combat log
+        if not self.round_hits:
+            lines = ["\u001b[0;37m[LOG] No valid hits landed.\u001b[0m"]
+            if self.paste_blocked_count > 0:
+                lines.append(
+                    f"\u001b[1;31m[SECURITY] {self.paste_blocked_count} copy-paste attempt(s) rejected.\u001b[0m"
+                )
+            return "```ansi\n" + "\n".join(lines) + "\n```"
+
+        total_dmg = sum(h["damage"] for h in self.round_hits)
+        lines = [f"\u001b[1;36mLAST STRIKE  -{total_dmg} HP\u001b[0m"]
+        rank_colors = {1: "\u001b[1;33m", 2: "\u001b[1;37m", 3: "\u001b[0;36m"}
+        for hit in self.round_hits[:3]:
+            tag = {1: "1ST", 2: "2ND", 3: "3RD"}[hit["rank"]]
+            c = rank_colors[hit["rank"]]
+            lines.append(
+                f"{c}[{tag}]\u001b[0m {hit['name']}  "
+                f"\u001b[1;32m-{hit['damage']} HP\u001b[0m  "
+                f"\u001b[0;37m({hit['elapsed']:.2f}s)\u001b[0m"
+            )
+        extra = len(self.round_hits) - 3
+        if extra > 0:
+            extra_dmg = sum(h["damage"] for h in self.round_hits[3:])
+            lines.append(
+                f"\u001b[0;37m[+] {extra} other unit(s) dealt -{extra_dmg} HP\u001b[0m"
+            )
+        if self.paste_blocked_count > 0:
+            lines.append(
+                f"\u001b[1;31m[SECURITY] {self.paste_blocked_count} copy-paste attempt(s) blocked\u001b[0m"
+            )
+        return "```ansi\n" + "\n".join(lines) + "\n```"
+
+    async def _send_with_sprite(self, **kwargs) -> discord.Message:
+        sprite_file, _ = get_boss_sprite(self.tier_key)
+        if sprite_file is not None:
+            kwargs["file"] = sprite_file
+        msg = await self.channel.send(**kwargs)
+        self._track_msg(msg)
+        return msg
+
+    async def run(
+        self,
+        skip_countdown: bool = False,
+        initiator: discord.Member | None = None,
+    ):
+        try:
+            ping_content = (
+                f"<@&{config.THREAT_ALERTS_ROLE_ID}>"
+                if config.THREAT_ALERTS_ROLE_ID
+                else None
+            )
+            status_msg: discord.Message | None = None
+
+            # 1. 20-second registration window (unless skipped by admin test)
+            if skip_countdown:
+                if initiator:
+                    self.registered_units[initiator.id] = initiator.display_name
+            else:
+                end_ts = int(time.time()) + config.REGISTRATION_SECONDS
+                self.registration_open = True
+                reg_view = RegistrationView(self, end_ts)
+                status_msg = await self._send_with_sprite(
+                    content=ping_content,
+                    embed=self.build_registration_embed(end_ts),
+                    view=reg_view,
+                    allowed_mentions=discord.AllowedMentions(roles=True),
+                )
+                await asyncio.sleep(config.REGISTRATION_SECONDS)
+                self.registration_open = False
+                reg_view.disable_all()
+                reg_view.stop()
+
+                if not self.registered_units:
+                    await self.finish_retreat(
+                        status_msg,
+                        reason=f"No units registered during the {config.REGISTRATION_SECONDS}s interception window.",
+                        clear_view=reg_view,
+                    )
+                    return
+
+                self.apply_squad_scaling()
+                try:
+                    await status_msg.edit(
+                        embed=self.build_registration_embed(end_ts, closed=True),
+                        view=reg_view,
+                    )
+                except discord.HTTPException:
+                    pass
+
+            self.prev_summary = None
+            last_round_had_hits = True
+
+            # 2. Active boss combat prompts
+            while self.round_num < self.cfg["max_rounds"] and self.hp > 0:
+                self.round_num += 1
+                self.current_word = self.pick_word()
+                self.round_hits = []
+                self.round_submitted_ids = set()
+                self.round_completed_early = False
+                self.paste_blocked_count = 0
+                self.round_done_event.clear()
+                self.round_start_ts = time.monotonic()
+                self.round_end_unix = int(time.time()) + self.cfg["round_seconds"]
+                self.accepting_input = True
+
+                embed = self.build_round_embed(self.prev_summary)
+                if status_msg is None or last_round_had_hits:
+                    send_ping = ping_content if (status_msg is None and skip_countdown) else None
+                    status_msg = await self._send_with_sprite(
+                        content=send_ping,
+                        embed=embed,
+                        allowed_mentions=discord.AllowedMentions(roles=True),
+                    )
+                    self.active_msg = status_msg
+                else:
+                    try:
+                        await status_msg.edit(embed=embed)
+                        self.active_msg = status_msg
+                    except discord.HTTPException:
+                        status_msg = await self._send_with_sprite(embed=embed)
+                        self.active_msg = status_msg
+
+                try:
+                    await asyncio.wait_for(
+                        self.round_done_event.wait(),
+                        timeout=self.cfg["round_seconds"],
+                    )
+                except asyncio.TimeoutError:
+                    pass
+
+                self.accepting_input = False
+
+                if self.hp <= 0:
+                    await self.finish_victory()
+                    return
+
+                # Drop AFK units after 2 consecutive missed prompts so active players aren't stalled
+                for uid in list(self.registered_units.keys()):
+                    if uid not in self.round_submitted_ids:
+                        self.consecutive_misses[uid] = self.consecutive_misses.get(uid, 0) + 1
+                        if (
+                            self.consecutive_misses[uid] >= config.AFK_DROP_MISSES
+                            and len(self.registered_units) > 1
+                        ):
+                            self.registered_units.pop(uid, None)
+
+                self.last_turn_damage = sum(h["damage"] for h in self.round_hits)
+                self.prev_summary = self.format_round_summary()
+                if self.round_hits:
+                    self.idle_rounds = 0
+                    last_round_had_hits = True
+                    if self.round_completed_early:
+                        await asyncio.sleep(config.TURN_TRANSITION_DELAY)
+                else:
+                    self.idle_rounds += 1
+                    last_round_had_hits = False
+                    if self.idle_rounds >= self.cfg["idle_retreat_rounds"]:
+                        await self.finish_retreat(
+                            status_msg,
+                            reason="No operator response.",
+                        )
+                        return
+
+            # Boss escaped after hitting max turns
+            await self.finish_retreat(status_msg, reason="Boss escaped past the outer perimeter.")
+        finally:
+            self.active = False
+            self.registration_open = False
+            self.accepting_input = False
+            self.active_msg = None
+
+    async def finish_retreat(
+        self,
+        status_msg: discord.Message | None,
+        reason: str,
+        clear_view: discord.ui.View | None = None,
+    ):
+        hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
+        embed = discord.Embed(
+            title=f"💨 [BOSS ESCAPED] {self.cfg['name']}",
+            description=(
+                f"{reason}\n\n"
+                f"**Remaining HP**\n"
+                f"{hp_bar} **{self.hp}/{self.max_hp} HP** `({pct}%)`\n\n"
+                "No bounty XP awarded."
+            ),
+            color=discord.Color.dark_grey(),
+        )
+        sprite_url = get_boss_sprite_url(self.tier_key)
+        if sprite_url:
+            embed.set_thumbnail(url=sprite_url)
+        embed.set_footer(text="CASI sensors returning to standby • Cleared on next boss spawn.")
+
+        if status_msg and not self.participants:
+            try:
+                await status_msg.edit(embed=embed, view=clear_view)
+                return
+            except discord.HTTPException:
+                pass
+        await self._send_with_sprite(embed=embed)
+
+    async def finish_victory(self):
+        data = load_combat_data()
+
+        ranked_by_dmg = sorted(
+            self.participants.items(),
+            key=lambda item: (item[1]["damage"], item[1]["words"]),
+            reverse=True,
+        )
+        top3_xp_table = self.cfg["top3_damage_xp"]
+        top3_rank_by_uid: dict[int, int] = {}
+        top3_bonus_by_uid: dict[int, int] = {}
+        for idx, (uid, _) in enumerate(ranked_by_dmg[:3]):
+            top3_rank_by_uid[uid] = idx + 1
+            top3_bonus_by_uid[uid] = top3_xp_table[idx]
+
+        consolation_xp = self.cfg["consolation_xp"]
+        last_hit_xp = self.cfg["last_hit_xp"]
+
+        payout_rows = []
+        rank_ups = []
+
+        for uid, fstat in self.participants.items():
+            player = get_player(data, uid, fstat["name"])
+            old_rank, _, _, _ = config.get_rank_info(player["xp"])
+
+            is_first_today, streak = update_streak_on_kill(player)
+            dmg_rank = top3_rank_by_uid.get(uid)
+            dmg_bonus_xp = top3_bonus_by_uid.get(uid, 0)
+            is_finisher = uid == self.last_hitter_id
+
+            raw_xp = consolation_xp + dmg_bonus_xp
+            if is_finisher:
+                raw_xp += last_hit_xp
+
+            streak_bonus_pct = min(25, max(0, (streak - 1) * 5))
+            first_hit_pct = 50 if is_first_today else 0
+            total_mult = 1.0 + (streak_bonus_pct + first_hit_pct) / 100.0
+            final_xp = round(raw_xp * total_mult)
+
+            player["xp"] += final_xp
+            player["daily_xp"] += final_xp
+            player["kills"] += 1
+            player["daily_kills"] += 1
+            player["words_typed"] += fstat["words"]
+            player["total_damage"] += fstat["damage"]
+            player["best_hit"] = max(player["best_hit"], fstat["best_hit"])
+            if dmg_rank == 1:
+                player["mvps"] += 1
+            if dmg_rank is not None:
+                player["top3_hits"] += 1
+            if is_finisher:
+                player["last_hits"] += 1
+
+            new_rank, _, _, _ = config.get_rank_info(player["xp"])
+            if new_rank != old_rank:
+                rank_ups.append(f"**{fstat['name']}** promoted to `{new_rank}`")
+
+            tags = []
+            if dmg_rank is not None:
+                tags.append(f"#{dmg_rank} DMG")
+            if is_finisher:
+                tags.append("LAST HIT")
+            if is_first_today:
+                tags.append("1ST HIT +50%")
+            if streak_bonus_pct > 0:
+                tags.append(f"STREAK {streak}D +{streak_bonus_pct}%")
+
+            payout_rows.append(
+                {
+                    "name": fstat["name"],
+                    "xp": final_xp,
+                    "words": fstat["words"],
+                    "damage": fstat["damage"],
+                    "best_hit": fstat["best_hit"],
+                    "tags": tags,
+                }
+            )
+
+        save_combat_data(data)
+
+        if self.channel.guild:
+            await sync_server_titles(self.channel.guild)
+
+        payout_rows.sort(key=lambda r: (r["damage"], r["xp"]), reverse=True)
+
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        top3_parts = [
+            f"{medals[idx]} {p['name']} (`{p['damage']} DMG` • `+{top3_xp_table[idx - 1]} XP`)"
+            for idx, (_, p) in enumerate(ranked_by_dmg[:3], start=1)
+        ]
+        top_damage_text = " • ".join(top3_parts)
+
+        finisher_name = (
+            self.participants[self.last_hitter_id]["name"]
+            if self.last_hitter_id in self.participants
+            else "Unknown"
+        )
+
+        lines = []
+        for idx, row in enumerate(payout_rows[:10], start=1):
+            prefix = medals.get(idx, "•")
+            tag_str = f" `[{' | '.join(row['tags'])}]`" if row["tags"] else ""
+            lines.append(
+                f"{prefix} **{row['name']}** — **+{row['xp']} XP** "
+                f"(**{row['damage']} DMG** • {row['words']} hit(s) • best {row['best_hit']} DMG){tag_str}"
+            )
+        if len(payout_rows) > 10:
+            lines.append(f"*...and {len(payout_rows) - 10} more player(s) received participation XP.*")
+
+        empty_bar, _ = make_hp_bar(0, self.max_hp)
+        embed = discord.Embed(
+            title=f"💀 [BOSS DEFEATED] {self.cfg['name']}",
+            description=(
+                f"**Boss HP**\n"
+                f"{empty_bar} **0/{self.max_hp} HP** `(0%)`\n\n"
+                f"🏆 **Most Damage:** {top_damage_text}\n"
+                f"⚡ **Last Hit:** {finisher_name} (`+{last_hit_xp} XP`)\n"
+                f"🎁 **Participation Base:** `+{consolation_xp} XP`"
+            ),
+            color=discord.Color.green(),
+        )
+        embed.add_field(name="📊 Combat Payouts", value="\n".join(lines), inline=False)
+
+        if rank_ups:
+            embed.add_field(
+                name="⬆️ Rank Promotions",
+                value="\n".join(rank_ups),
+                inline=False,
+            )
+
+        sprite_url = get_boss_sprite_url(self.tier_key)
+        if sprite_url:
+            embed.set_thumbnail(url=sprite_url)
+
+        embed.set_footer(text="Click below to inspect your stats or switch leaderboards privately.")
+        await self._send_with_sprite(embed=embed, view=PostFightView())
