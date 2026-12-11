@@ -73,6 +73,7 @@ class MobEncounter:
         self.channel = channel
         self.mob_key = mob_key
         self.tier_key, self.tier, self.mob = config.find_mob(mob_key)
+        self.sprite_key: str = self.mob.get("sprite", mob_key)
 
         self.max_hp: int = self.mob["hp"]
         # The threat's identity (name, tier, HP, sprite) stays hidden until combat begins
@@ -264,7 +265,7 @@ class MobEncounter:
         else:
             hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
             embed = discord.Embed(
-                title=f"🚨 [THREAT IDENTIFIED] {self.mob['name']} ({self.tier['label']})",
+                title=f"🚨 [THREAT IDENTIFIED]\n{self.mob['name']} ({self.tier['label']})",
                 description=(
                     f"Hostile threat identified at Albetri perimeter.\n"
                     f"{status_line}\n\n"
@@ -274,7 +275,7 @@ class MobEncounter:
                 ),
                 color=self.tier["color"],
             )
-            sprite_url = get_threat_sprite_url(self.mob_key)
+            sprite_url = get_threat_sprite_url(self.sprite_key)
             if sprite_url:
                 embed.set_thumbnail(url=sprite_url)
         return embed
@@ -334,7 +335,7 @@ class MobEncounter:
             description="\n\n".join(desc_parts),
             color=color,
         )
-        sprite_url = get_threat_sprite_url(self.mob_key)
+        sprite_url = get_threat_sprite_url(self.sprite_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
         return embed
@@ -373,7 +374,7 @@ class MobEncounter:
         return "```ansi\n" + "\n".join(lines) + "\n```"
 
     async def _send_with_sprite(self, **kwargs) -> discord.Message:
-        sprite_file, _ = get_threat_sprite(self.mob_key)
+        sprite_file, _ = get_threat_sprite(self.sprite_key)
         if sprite_file is not None:
             kwargs["file"] = sprite_file
         msg = await self.channel.send(**kwargs)
@@ -426,7 +427,7 @@ class MobEncounter:
                 self.apply_squad_scaling()
                 self.revealed = True
                 try:
-                    sprite_file, _ = get_threat_sprite(self.mob_key)
+                    sprite_file, _ = get_threat_sprite(self.sprite_key)
                     await status_msg.edit(
                         embed=self.build_registration_embed(end_ts, closed=True),
                         view=reg_view,
@@ -531,7 +532,6 @@ class MobEncounter:
                 description=f"{reason}\n\nThe threat left before it could be identified.",
                 color=discord.Color.dark_grey(),
             )
-            embed.set_footer(text="CASI sensors returning to standby • Cleared on next threat spawn.")
             if status_msg:
                 try:
                     await status_msg.edit(embed=embed, view=clear_view)
@@ -553,7 +553,7 @@ class MobEncounter:
             ),
             color=discord.Color.dark_grey(),
         )
-        sprite_url = get_threat_sprite_url(self.mob_key)
+        sprite_url = get_threat_sprite_url(self.sprite_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
         embed.set_footer(text="CASI sensors returning to standby • Cleared on next threat spawn.")
@@ -684,7 +684,7 @@ class MobEncounter:
                 inline=False,
             )
 
-        sprite_url = get_threat_sprite_url(self.mob_key)
+        sprite_url = get_threat_sprite_url(self.sprite_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
 

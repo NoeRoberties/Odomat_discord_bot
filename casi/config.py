@@ -69,7 +69,8 @@ IDLE_RETREAT_ROUNDS = 3          # Threat retreats after this many turns in a ro
 
 # Threat tiers. A spawn first rolls a tier (by weight), then picks one of its mobs at random.
 # Everything in a tier (spawn weight, color, turns before escape, words) is shared by its mobs.
-# Each mob has its own HP and XP rewards; its sprite is assets/<mob_key>.(png|gif|webp).
+# Each mob has its own HP and XP rewards; its sprite is assets/<mob_key>.(png|gif|webp),
+# or assets/<sprite>.(png|gif|webp) if the mob sets an optional "sprite" key.
 # Tiers with no mobs yet are skipped when rolling a random spawn.
 THREAT_TIERS = {
     "C": {
@@ -92,6 +93,38 @@ THREAT_TIERS = {
                 "consolation_xp": 4,
                 "top3_damage_xp": (12, 7, 4),
                 "first_hit_xp": 8,
+            },
+            "sand_mite": {
+                "name": "SAND MITE",
+                "hp": 190,
+                "consolation_xp": 3,
+                "top3_damage_xp": (10, 6, 3),
+                "first_hit_xp": 7,
+                "sprite": "drone",  # TODO(asset): placeholder sprite, add assets/sand_mite.png and remove this line
+            },
+            "scrap_crawler": {
+                "name": "SCRAP CRAWLER",
+                "hp": 205,
+                "consolation_xp": 4,
+                "top3_damage_xp": (11, 6, 4),
+                "first_hit_xp": 7,
+                "sprite": "drone",  # TODO(asset): placeholder sprite, add assets/scrap_crawler.png and remove this line
+            },
+            "relay_wisp": {
+                "name": "RELAY WISP",
+                "hp": 240,
+                "consolation_xp": 4,
+                "top3_damage_xp": (13, 8, 4),
+                "first_hit_xp": 8,
+                "sprite": "drone",  # TODO(asset): placeholder sprite, add assets/relay_wisp.png and remove this line
+            },
+            "rust_sentry": {
+                "name": "RUST SENTRY",
+                "hp": 260,
+                "consolation_xp": 5,
+                "top3_damage_xp": (14, 8, 5),
+                "first_hit_xp": 9,
+                "sprite": "drone",  # TODO(asset): placeholder sprite, add assets/rust_sentry.png and remove this line
             },
         },
     },
@@ -117,6 +150,30 @@ THREAT_TIERS = {
                 "top3_damage_xp": (20, 12, 6),
                 "first_hit_xp": 14,
             },
+            "dust_reaver": {
+                "name": "DUST REAVER",
+                "hp": 360,
+                "consolation_xp": 6,
+                "top3_damage_xp": (19, 11, 6),
+                "first_hit_xp": 13,
+                "sprite": "stalker",  # TODO(asset): placeholder sprite, add assets/dust_reaver.png and remove this line
+            },
+            "glass_viper": {
+                "name": "GLASS VIPER",
+                "hp": 400,
+                "consolation_xp": 7,
+                "top3_damage_xp": (21, 13, 7),
+                "first_hit_xp": 15,
+                "sprite": "stalker",  # TODO(asset): placeholder sprite, add assets/glass_viper.png and remove this line
+            },
+            "ironback_hauler": {
+                "name": "IRONBACK HAULER",
+                "hp": 430,
+                "consolation_xp": 7,
+                "top3_damage_xp": (23, 14, 7),
+                "first_hit_xp": 16,
+                "sprite": "stalker",  # TODO(asset): placeholder sprite, add assets/ironback_hauler.png and remove this line
+            },
         },
     },
     "A": {
@@ -141,6 +198,22 @@ THREAT_TIERS = {
                 "top3_damage_xp": (35, 22, 12),
                 "first_hit_xp": 25,
             },
+            "storm_harbinger": {
+                "name": "STORM HARBINGER",
+                "hp": 650,
+                "consolation_xp": 11,
+                "top3_damage_xp": (38, 24, 13),
+                "first_hit_xp": 27,
+                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/storm_harbinger.png and remove this line
+            },
+            "sand_colossus": {
+                "name": "BLACK SAND COLOSSUS",
+                "hp": 700,
+                "consolation_xp": 12,
+                "top3_damage_xp": (40, 25, 14),
+                "first_hit_xp": 28,
+                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/sand_colossus.png and remove this line
+            },
         },
     },
     "S": {
@@ -158,7 +231,24 @@ THREAT_TIERS = {
             "perimeter walls collapsing", "hostile uplink detected",
             "purge the black sand",
         ],
-        "mobs": {},
+        "mobs": {
+            "mainframe_warden": {
+                "name": "MAINFRAME WARDEN",
+                "hp": 950,
+                "consolation_xp": 16,
+                "top3_damage_xp": (55, 35, 20),
+                "first_hit_xp": 40,
+                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/mainframe_warden.png and remove this line
+            },
+            "dune_leviathan": {
+                "name": "ABYSSAL DUNE LEVIATHAN",
+                "hp": 1050,
+                "consolation_xp": 18,
+                "top3_damage_xp": (60, 38, 22),
+                "first_hit_xp": 45,
+                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/dune_leviathan.png and remove this line
+            },
+        },
     },
     "GOD": {
         "label": "GOD-TIER",
@@ -172,7 +262,16 @@ THREAT_TIERS = {
             "all relays converge on the abyss", "reactor critical across every sector",
             "the dunes remember what we buried", "terminate every rogue directive",
         ],
-        "mobs": {},
+        "mobs": {
+            "sand_sovereign": {
+                "name": "THE SAND SOVEREIGN",
+                "hp": 1500,
+                "consolation_xp": 30,
+                "top3_damage_xp": (100, 65, 40),
+                "first_hit_xp": 75,
+                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/sand_sovereign.png and remove this line
+            },
+        },
     },
 }
 
