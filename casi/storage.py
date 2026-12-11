@@ -54,6 +54,10 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
     p.setdefault("last_kill_date", None)
     p.setdefault("badges", [])
     p.setdefault("owned_modules", ["legDefault", "leftDefault", "rightDefault"])
+    p.setdefault(
+        "module_inventory",
+        {"legDefault": 1, "leftDefault": 1, "rightDefault": 1},
+    )
     p.setdefault("equipped", {"leg": "legDefault", "left": "leftDefault", "right": "rightDefault"})
 
     today = str(date.today())

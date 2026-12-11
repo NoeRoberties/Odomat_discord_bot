@@ -98,14 +98,12 @@ CHEST_TYPES = {
     "supply": {
         "name": "Supply Chest",
         "cost": 50,
-        "refund": 25,
         "desc": "50% Common • 30% Rare • 14% Epic • 6% Legendary",
         "weights": [("common", 50), ("rare", 30), ("epic", 14), ("legendary", 6)],
     },
     "vault": {
         "name": "Vault Chest",
         "cost": 150,
-        "refund": 75,
         "desc": "55% Rare • 30% Epic • 15% Legendary (Rare+ guaranteed)",
         "weights": [("rare", 55), ("epic", 30), ("legendary", 15)],
     },
@@ -121,13 +119,22 @@ def available_xp(player: dict | None) -> int:
     return max(0, player.get("xp", 0) - player.get("xp_spent", 0))
 
 
-def get_owned_modules(player: dict | None) -> list[str]:
-    owned = list(STARTER_MODULES)
+def get_module_inventory(player: dict | None) -> dict[str, int]:
+    """Return dict of module_id -> owned quantity (always includes starter defaults)."""
+    inv: dict[str, int] = {mid: 1 for mid in STARTER_MODULES}
     if player:
+        # Backward compatibility with owned_modules list
         for mid in player.get("owned_modules", []):
-            if mid in MODULES and mid not in owned:
-                owned.append(mid)
-    return owned
+            if mid in MODULES and mid not in inv:
+                inv[mid] = 1
+        for mid, qty in player.get("module_inventory", {}).items():
+            if mid in MODULES and isinstance(qty, int) and qty > 0:
+                inv[mid] = max(inv.get(mid, 0), qty)
+    return inv
+
+
+def get_owned_modules(player: dict | None) -> list[str]:
+    return list(get_module_inventory(player).keys())
 
 
 def get_equipped(player: dict | None) -> dict[str, str]:
@@ -155,21 +162,15 @@ def highest_equipped_rarity(equipped: dict[str, str]) -> str:
     return best
 
 
-def roll_chest_module(chest_key: str, owned: set[str]) -> tuple[str, bool]:
-    """Roll a module from the chest. Prefers unowned modules inside the rolled rarity.
-    Returns (module_id, is_duplicate).
-    """
+def roll_chest_module(chest_key: str) -> str:
+    """Roll a random module from the chest (duplicates allowed and kept in inventory)."""
     chest = CHEST_TYPES[chest_key]
     rarities = [r for r, _ in chest["weights"]]
     weights = [w for _, w in chest["weights"]]
     rolled_rarity = random.choices(rarities, weights=weights, k=1)[0]
 
     tier_pool = [mid for mid, m in MODULES.items() if m["rarity"] == rolled_rarity]
-    unowned_in_tier = [mid for mid in tier_pool if mid not in owned]
-
-    if unowned_in_tier:
-        return random.choice(unowned_in_tier), False
-    return random.choice(tier_pool), True
+    return random.choice(tier_pool)
 
 
 # ==========================================
@@ -256,12 +257,12 @@ def build_chest_menu_embed(user: discord.abc.User, player: dict | None) -> disco
     )
     embed.add_field(
         name=f"📦 {supply['name']} — {supply['cost']} XP",
-        value=f"{supply['desc']}\n*(Duplicate refund: +{supply['refund']} XP)*",
+        value=supply["desc"],
         inline=False,
     )
     embed.add_field(
         name=f"💎 {vault['name']} — {vault['cost']} XP",
-        value=f"{vault['desc']}\n*(Duplicate refund: +{vault['refund']} XP)*",
+        value=vault["desc"],
         inline=False,
     )
     embed.set_footer(text=f"Operator: {user.display_name} • Flex your build anywhere with /avatar")
@@ -395,22 +396,22 @@ class ChestView(discord.ui.View):
             )
             return
 
-        owned_list = get_owned_modules(player)
-        owned_set = set(owned_list)
+        inv = get_module_inventory(player)
 
         player["xp_spent"] = player.get("xp_spent", 0) + cfg["cost"]
-        dropped_id, is_dup = roll_chest_module(chest_key, owned_set)
+        dropped_id = roll_chest_module(chest_key)
+        is_dup = dropped_id in inv
         mod = MODULES[dropped_id]
         rmeta = RARITY_META[mod["rarity"]]
 
+        inv[dropped_id] = inv.get(dropped_id, 0) + 1
+        player["module_inventory"] = inv
+        player["owned_modules"] = list(inv.keys())
+        self.last_dropped_id = dropped_id
+
         if is_dup:
-            player["xp_spent"] = max(0, player["xp_spent"] - cfg["refund"])
-            self.last_dropped_id = None
-            status_line = f"♻️ **Duplicate salvaged!** Refunded `+{cfg['refund']} XP`."
+            status_line = f"📦 **Duplicate!** Stored in your inventory (you now own **x{inv[dropped_id]}**)."
         else:
-            owned_list.append(dropped_id)
-            player["owned_modules"] = owned_list
-            self.last_dropped_id = dropped_id
             status_line = "🆕 **NEW MODULE UNLOCKED!** Click below to equip it right away."
 
         save_combat_data(data)
@@ -427,7 +428,7 @@ class ChestView(discord.ui.View):
                 f"**Slot:** {SLOT_LABELS[mod['slot']]}\n"
                 f"{status_line}\n\n"
                 f"**Available XP:** `{new_avail:,} XP` • "
-                f"**Collection:** `{len(owned_list)}/{len(MODULES)}`"
+                f"**Collection:** `{len(inv)}/{len(MODULES)}`"
             ),
             color=rmeta["color"],
         )
@@ -451,7 +452,8 @@ class GarageView(discord.ui.View):
         self.clear_items()
         data = load_combat_data()
         player = data.get(str(self.user_id))
-        owned = get_owned_modules(player)
+        inv = get_module_inventory(player)
+        owned = list(inv.keys())
         equipped = get_equipped(player)
 
         for row_idx, slot in enumerate(("left", "right", "leg")):
@@ -463,11 +465,13 @@ class GarageView(discord.ui.View):
             for mid in slot_mods:
                 mod = MODULES[mid]
                 rmeta = RARITY_META[mod["rarity"]]
+                qty = inv.get(mid, 1)
+                desc = f"{rmeta['label']} • x{qty}" if qty > 1 else rmeta["label"]
                 options.append(
                     discord.SelectOption(
                         label=mod["name"],
                         value=mid,
-                        description=rmeta["label"],
+                        description=desc,
                         emoji=rmeta["emoji"],
                         default=(equipped[slot] == mid),
                     )
