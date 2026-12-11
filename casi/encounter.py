@@ -75,6 +75,8 @@ class MobEncounter:
         self.tier_key, self.tier, self.mob = config.find_mob(mob_key)
 
         self.max_hp: int = self.mob["hp"]
+        # The threat's identity (name, tier, HP, sprite) stays hidden until combat begins
+        self.revealed: bool = False
         self.hp: int = self.max_hp
         self.round_num: int = 0
         self.idle_rounds: int = 0
@@ -240,34 +242,41 @@ class MobEncounter:
             names = ", ".join(f"**{n}**" for n in list(self.registered_units.values())[:15])
             if count > 15:
                 names += f" *(+{count - 15} more)*"
-            squad_text = f"👥 **Registered Units ({count}):** {names}"
+            squad_text = f"**Registered Units ({count}):** {names}"
         else:
-            squad_text = "👥 **Registered Units (0):** *Awaiting operators...*"
+            squad_text = "**Registered Units (0):** *Awaiting operators...*"
 
         status_line = (
             "⚔️ Registration closed — combat engaged."
             if closed
-            else f"⏳ Click **Join Fight** to deploy. Combat starts <t:{end_ts}:R> (`{config.REGISTRATION_SECONDS}s` window)."
+            else f"Click **Join Fight** to deploy. Combat starts <t:{end_ts}:R> (`{config.REGISTRATION_SECONDS}s` window)."
         )
-        hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
-
-        embed = discord.Embed(
-            title=f"🚨 [THREAT DETECTED] {self.mob['name']} ({self.tier['label']})",
-            description=(
-                f"Hostile threat approaching Albetri perimeter.\n"
-                f"{status_line}\n\n"
-                f"**Threat HP**\n"
-                f"{hp_bar} **{self.hp}/{self.max_hp}** `({pct}%)`\n\n"
-                f"{squad_text}"
-            ),
-            color=self.tier["color"],
-        )
-        sprite_url = get_threat_sprite_url(self.mob_key)
-        if sprite_url:
-            embed.set_thumbnail(url=sprite_url)
-        embed.set_footer(
-            text="Next target word appears immediately once all registered units type it (or when the timer expires)."
-        )
+        if not closed:
+            embed = discord.Embed(
+                title="🚨 [UNKNOWN THREAT DETECTED]",
+                description=(
+                    f"Unidentified hostile approaching Albetri perimeter.\n"
+                    f"{status_line}\n\n"
+                    f"{squad_text}"
+                ),
+                color=discord.Color.dark_grey(),
+            )
+        else:
+            hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
+            embed = discord.Embed(
+                title=f"🚨 [THREAT IDENTIFIED] {self.mob['name']} ({self.tier['label']})",
+                description=(
+                    f"Hostile threat identified at Albetri perimeter.\n"
+                    f"{status_line}\n\n"
+                    f"**Threat HP**\n"
+                    f"{hp_bar} **{self.hp}/{self.max_hp}** `({pct}%)`\n\n"
+                    f"{squad_text}"
+                ),
+                color=self.tier["color"],
+            )
+            sprite_url = get_threat_sprite_url(self.mob_key)
+            if sprite_url:
+                embed.set_thumbnail(url=sprite_url)
         return embed
 
     def format_live_standings(self) -> str | None:
@@ -328,12 +337,6 @@ class MobEncounter:
         sprite_url = get_threat_sprite_url(self.mob_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
-        embed.set_footer(
-            text=(
-                f"Active Squad: {squad_count} • "
-                "Next word drops as soon as everyone types"
-            )
-        )
         return embed
 
     def format_round_summary(self) -> str:
@@ -399,12 +402,14 @@ class MobEncounter:
                 end_ts = int(time.time()) + config.REGISTRATION_SECONDS
                 self.registration_open = True
                 reg_view = RegistrationView(self, end_ts)
-                status_msg = await self._send_with_sprite(
+                # Sent without the sprite: the threat stays hidden during registration
+                status_msg = await self.channel.send(
                     content=ping_content,
                     embed=self.build_registration_embed(end_ts),
                     view=reg_view,
                     allowed_mentions=discord.AllowedMentions(roles=True),
                 )
+                self._track_msg(status_msg)
                 await asyncio.sleep(config.REGISTRATION_SECONDS)
                 self.registration_open = False
                 reg_view.disable_all()
@@ -419,14 +424,18 @@ class MobEncounter:
                     return
 
                 self.apply_squad_scaling()
+                self.revealed = True
                 try:
+                    sprite_file, _ = get_threat_sprite(self.mob_key)
                     await status_msg.edit(
                         embed=self.build_registration_embed(end_ts, closed=True),
                         view=reg_view,
+                        attachments=[sprite_file] if sprite_file else [],
                     )
                 except discord.HTTPException:
                     pass
 
+            self.revealed = True
             self.prev_summary = None
             last_round_had_hits = True
 
@@ -515,6 +524,24 @@ class MobEncounter:
         reason: str,
         clear_view: discord.ui.View | None = None,
     ):
+        if not self.revealed:
+            # Nobody joined: the threat leaves without ever being identified
+            embed = discord.Embed(
+                title="💨 [UNKNOWN THREAT ESCAPED]",
+                description=f"{reason}\n\nThe threat left before it could be identified.",
+                color=discord.Color.dark_grey(),
+            )
+            embed.set_footer(text="CASI sensors returning to standby • Cleared on next threat spawn.")
+            if status_msg:
+                try:
+                    await status_msg.edit(embed=embed, view=clear_view)
+                    return
+                except discord.HTTPException:
+                    pass
+            msg = await self.channel.send(embed=embed)
+            self._track_msg(msg)
+            return
+
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
         embed = discord.Embed(
             title=f"💨 [THREAT ESCAPED] {self.mob['name']}",
@@ -596,16 +623,6 @@ class MobEncounter:
             if new_rank != old_rank:
                 rank_ups.append(f"**{fstat['name']}** promoted to `{new_rank}`")
 
-            tags = []
-            if dmg_rank is not None:
-                tags.append(f"#{dmg_rank} DMG")
-            if is_first_hitter:
-                tags.append("FIRST HIT")
-            if is_first_today:
-                tags.append("DAILY 1ST +50%")
-            if streak_bonus_pct > 0:
-                tags.append(f"STREAK {streak}D +{streak_bonus_pct}%")
-
             payout_rows.append(
                 {
                     "name": fstat["name"],
@@ -613,7 +630,6 @@ class MobEncounter:
                     "words": fstat["words"],
                     "damage": fstat["damage"],
                     "best_hit": fstat["best_hit"],
-                    "tags": tags,
                 }
             )
 
@@ -640,10 +656,9 @@ class MobEncounter:
         lines = []
         for idx, row in enumerate(payout_rows[:10], start=1):
             prefix = medals.get(idx, "•")
-            tag_str = f" `[{' | '.join(row['tags'])}]`" if row["tags"] else ""
             lines.append(
                 f"{prefix} **{row['name']}** — **+{row['xp']} XP** "
-                f"(**{row['damage']} DMG** • {row['words']} hit(s) • best {row['best_hit']} DMG){tag_str}"
+                f"(**{row['damage']} DMG** • {row['words']} hit(s) • best {row['best_hit']} DMG)"
             )
         if len(payout_rows) > 10:
             lines.append(f"*...and {len(payout_rows) - 10} more player(s) received participation XP.*")
@@ -673,5 +688,4 @@ class MobEncounter:
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
 
-        embed.set_footer(text="Click below to inspect your stats or switch leaderboards privately.")
         await self._send_with_sprite(embed=embed, view=PostFightView())
