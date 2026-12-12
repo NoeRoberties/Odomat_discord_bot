@@ -78,8 +78,6 @@ class MobEncounter:
         self.sprite_key: str = self.mob.get("sprite", mob_key)
 
         self.max_hp: int = self.mob["hp"]
-        # The threat's identity (name, tier, HP, sprite) stays hidden until combat begins
-        self.revealed: bool = False
         self.hp: int = self.max_hp
         self.round_num: int = 0
         self.idle_rounds: int = 0
@@ -267,9 +265,8 @@ class MobEncounter:
         else:
             hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
             embed = discord.Embed(
-                title="🚨 [THREAT IDENTIFIED]",
                 description=(
-                    f"Hostile threat identified at Albetri perimeter.\n"
+                    f"Hostile threat identified in Albetri perimeter.\n"
                     f"{status_line}\n\n"
                     f"**Threat HP**\n"
                     f"{hp_bar} **{self.hp}/{self.max_hp}** `({pct}%)`\n\n"
@@ -440,13 +437,12 @@ class MobEncounter:
                 if not self.registered_units:
                     await self.finish_retreat(
                         status_msg,
-                        reason=f"No units registered during the {config.REGISTRATION_SECONDS}s interception window.",
+                        reason=f"Threat escaped. No units registered during the {config.REGISTRATION_SECONDS}s interception window.",
                         clear_view=reg_view,
                     )
                     return
 
                 self.apply_squad_scaling()
-                self.revealed = True
                 try:
                     await status_msg.edit(
                         embed=self.build_registration_embed(end_ts, closed=True),
@@ -456,7 +452,6 @@ class MobEncounter:
                 except discord.HTTPException:
                     pass
 
-            self.revealed = True
             self.prev_summary = None
             last_round_had_hits = True
 
@@ -527,12 +522,12 @@ class MobEncounter:
                     if self.idle_rounds >= config.IDLE_RETREAT_ROUNDS:
                         await self.finish_retreat(
                             status_msg,
-                            reason="No operator response.",
+                            reason="Threat escaped. Operators didn't responded.",
                         )
                         return
 
             # Threat escaped after hitting max turns
-            await self.finish_retreat(status_msg, reason="Threat escaped past the outer perimeter.")
+            await self.finish_retreat(status_msg, reason="Threat escaped. You took too much turns to eliminate it.")
         finally:
             self.active = False
             self.registration_open = False
@@ -545,31 +540,12 @@ class MobEncounter:
         reason: str,
         clear_view: discord.ui.View | None = None,
     ):
-        if not self.revealed:
-            # Nobody joined: the threat leaves without ever being identified
-            embed = discord.Embed(
-                title="💨 [UNKNOWN THREAT ESCAPED]",
-                description=f"{reason}\n\nThe threat left before it could be identified.",
-                color=discord.Color.dark_grey(),
-            )
-            if status_msg:
-                try:
-                    await status_msg.edit(embed=embed, view=clear_view)
-                    return
-                except discord.HTTPException:
-                    pass
-            msg = await self.channel.send(embed=embed)
-            self._track_msg(msg)
-            return
-
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
         embed = discord.Embed(
-            title="💨 [THREAT ESCAPED]",
             description=(
                 f"{reason}\n\n"
                 f"**Remaining HP**\n"
                 f"{hp_bar} **{self.hp}/{self.max_hp} HP** `({pct}%)`\n\n"
-                "No bounty XP awarded."
             ),
             color=discord.Color.dark_grey(),
         )
@@ -580,7 +556,12 @@ class MobEncounter:
 
         if status_msg and not self.participants:
             try:
-                await status_msg.edit(embed=embed, view=clear_view)
+                # The registration message has no sprite or tier icon yet, so attach them here
+                await status_msg.edit(
+                    embed=embed,
+                    view=clear_view,
+                    attachments=self._collect_threat_files(),
+                )
                 return
             except discord.HTTPException:
                 pass
@@ -685,8 +666,8 @@ class MobEncounter:
 
         empty_bar, _ = make_hp_bar(0, self.max_hp)
         embed = discord.Embed(
-            title="💀 [THREAT DEFEATED]",
             description=(
+                "Threat defeated.\n\n"
                 f"**Threat HP**\n"
                 f"{empty_bar} **0/{self.max_hp} HP** `(0%)`\n\n"
                 f"🏆 **Most Damage:**\n{top_damage_text}\n\n"
