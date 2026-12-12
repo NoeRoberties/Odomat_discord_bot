@@ -1,10 +1,14 @@
-# Threat Sprites (`assets/`)
+# Threat Sprites & Tier Icons (`assets/`)
 
-Drop pixel-art sprites for each threat tier in this folder and the bot will automatically display them as embed thumbnails during registration, combat, and end-of-fight reports.
+Drop pixel-art sprites for each threat mob in this folder and the bot will automatically display them as embed thumbnails during combat and end-of-fight reports.
 
 Supported filenames (`.png`, `.gif`, or `.webp` — animated pixel-art GIFs work too):
-- `drone.png` — **Class-I: Rogue Drone**
-- `stalker.png` — **Class-II: Dune Stalker**
-- `siege.png` — **Class-III: Corrupted Siege Core**
+- **C-TIER:** `drone.png`, `sand_mite.png`, `relay_wisp.png`, `rust_sentry.png`, `scrap_crawler.png`
+- **B-TIER:** `stalker.png`, `dust_reaver.png`, `glass_viper.png`, `ironback_hauler.png`
+- **A-TIER:** `siege.png`, `storm_harbinger.png`, `sand_colossus.png`
+- **S-TIER:** `mainframe_warden.png`, `dune_leviathan.png`
+- **GOD-TIER:** `sand_sovereign.png`
 
-Recommended size: `128x128` or `256x256` with transparent background (nearest-neighbor upscaled so pixel art stays crisp in Discord).
+Geometric tier icons live in `assets/tiers/` (`tier_c.png`, `tier_b.png`, `tier_a.png`, `tier_s.png`, `tier_god.png`) and appear next to the threat's name as the embed author icon.
+
+Recommended size: `256x256` for mob sprites and `128x128` for tier icons (nearest-neighbor upscaled so pixel art stays crisp in Discord).

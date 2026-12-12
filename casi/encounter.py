@@ -17,6 +17,8 @@ from casi.ui import (
     PostFightView,
     get_threat_sprite,
     get_threat_sprite_url,
+    get_tier_icon,
+    get_tier_icon_url,
     make_hp_bar,
     obfuscate_word,
 )
@@ -265,7 +267,7 @@ class MobEncounter:
         else:
             hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
             embed = discord.Embed(
-                title=f"🚨 [THREAT IDENTIFIED]\n{self.mob['name']} ({self.tier['label']})",
+                title="🚨 [THREAT IDENTIFIED]",
                 description=(
                     f"Hostile threat identified at Albetri perimeter.\n"
                     f"{status_line}\n\n"
@@ -275,10 +277,19 @@ class MobEncounter:
                 ),
                 color=self.tier["color"],
             )
+            self._apply_threat_header(embed)
             sprite_url = get_threat_sprite_url(self.sprite_key)
             if sprite_url:
                 embed.set_thumbnail(url=sprite_url)
         return embed
+
+    def _apply_threat_header(self, embed: discord.Embed):
+        """Show the geometric tier icon directly next to the mob's name."""
+        icon_url = get_tier_icon_url(self.tier_key)
+        if icon_url:
+            embed.set_author(name=self.mob["name"], icon_url=icon_url)
+        else:
+            embed.set_author(name=f"[{self.tier['label']}] {self.mob['name']}")
 
     def format_live_standings(self) -> str | None:
         if not self.participants:
@@ -331,10 +342,10 @@ class MobEncounter:
             desc_parts.append(standings)
 
         embed = discord.Embed(
-            title=f"[{self.tier['label']}] {self.mob['name']}",
             description="\n\n".join(desc_parts),
             color=color,
         )
+        self._apply_threat_header(embed)
         sprite_url = get_threat_sprite_url(self.sprite_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
@@ -373,10 +384,20 @@ class MobEncounter:
             )
         return "```ansi\n" + "\n".join(lines) + "\n```"
 
-    async def _send_with_sprite(self, **kwargs) -> discord.Message:
+    def _collect_threat_files(self) -> list[discord.File]:
+        files: list[discord.File] = []
         sprite_file, _ = get_threat_sprite(self.sprite_key)
         if sprite_file is not None:
-            kwargs["file"] = sprite_file
+            files.append(sprite_file)
+        icon_file, _ = get_tier_icon(self.tier_key)
+        if icon_file is not None:
+            files.append(icon_file)
+        return files
+
+    async def _send_with_sprite(self, **kwargs) -> discord.Message:
+        files = self._collect_threat_files()
+        if files:
+            kwargs["files"] = files
         msg = await self.channel.send(**kwargs)
         self._track_msg(msg)
         return msg
@@ -427,11 +448,10 @@ class MobEncounter:
                 self.apply_squad_scaling()
                 self.revealed = True
                 try:
-                    sprite_file, _ = get_threat_sprite(self.sprite_key)
                     await status_msg.edit(
                         embed=self.build_registration_embed(end_ts, closed=True),
                         view=reg_view,
-                        attachments=[sprite_file] if sprite_file else [],
+                        attachments=self._collect_threat_files(),
                     )
                 except discord.HTTPException:
                     pass
@@ -544,7 +564,7 @@ class MobEncounter:
 
         hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
         embed = discord.Embed(
-            title=f"💨 [THREAT ESCAPED] {self.mob['name']}",
+            title="💨 [THREAT ESCAPED]",
             description=(
                 f"{reason}\n\n"
                 f"**Remaining HP**\n"
@@ -553,6 +573,7 @@ class MobEncounter:
             ),
             color=discord.Color.dark_grey(),
         )
+        self._apply_threat_header(embed)
         sprite_url = get_threat_sprite_url(self.sprite_key)
         if sprite_url:
             embed.set_thumbnail(url=sprite_url)
@@ -664,7 +685,7 @@ class MobEncounter:
 
         empty_bar, _ = make_hp_bar(0, self.max_hp)
         embed = discord.Embed(
-            title=f"💀 [THREAT DEFEATED] {self.mob['name']}",
+            title="💀 [THREAT DEFEATED]",
             description=(
                 f"**Threat HP**\n"
                 f"{empty_bar} **0/{self.max_hp} HP** `(0%)`\n\n"
@@ -674,6 +695,7 @@ class MobEncounter:
             ),
             color=discord.Color.green(),
         )
+        self._apply_threat_header(embed)
         embed.add_field(name="📊 Combat Payouts", value="\n".join(lines), inline=False)
 
         if rank_ups:

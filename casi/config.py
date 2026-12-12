@@ -100,7 +100,6 @@ THREAT_TIERS = {
                 "consolation_xp": 3,
                 "top3_damage_xp": (10, 6, 3),
                 "first_hit_xp": 7,
-                "sprite": "drone",  # TODO(asset): placeholder sprite, add assets/sand_mite.png and remove this line
             },
             "scrap_crawler": {
                 "name": "SCRAP CRAWLER",
@@ -108,7 +107,6 @@ THREAT_TIERS = {
                 "consolation_xp": 4,
                 "top3_damage_xp": (11, 6, 4),
                 "first_hit_xp": 7,
-                "sprite": "drone",  # TODO(asset): placeholder sprite, add assets/scrap_crawler.png and remove this line
             },
             "relay_wisp": {
                 "name": "RELAY WISP",
@@ -116,7 +114,6 @@ THREAT_TIERS = {
                 "consolation_xp": 4,
                 "top3_damage_xp": (13, 8, 4),
                 "first_hit_xp": 8,
-                "sprite": "drone",  # TODO(asset): placeholder sprite, add assets/relay_wisp.png and remove this line
             },
             "rust_sentry": {
                 "name": "RUST SENTRY",
@@ -124,7 +121,6 @@ THREAT_TIERS = {
                 "consolation_xp": 5,
                 "top3_damage_xp": (14, 8, 5),
                 "first_hit_xp": 9,
-                "sprite": "drone",  # TODO(asset): placeholder sprite, add assets/rust_sentry.png and remove this line
             },
         },
     },
@@ -156,7 +152,6 @@ THREAT_TIERS = {
                 "consolation_xp": 6,
                 "top3_damage_xp": (19, 11, 6),
                 "first_hit_xp": 13,
-                "sprite": "stalker",  # TODO(asset): placeholder sprite, add assets/dust_reaver.png and remove this line
             },
             "glass_viper": {
                 "name": "GLASS VIPER",
@@ -164,7 +159,6 @@ THREAT_TIERS = {
                 "consolation_xp": 7,
                 "top3_damage_xp": (21, 13, 7),
                 "first_hit_xp": 15,
-                "sprite": "stalker",  # TODO(asset): placeholder sprite, add assets/glass_viper.png and remove this line
             },
             "ironback_hauler": {
                 "name": "IRONBACK HAULER",
@@ -172,7 +166,6 @@ THREAT_TIERS = {
                 "consolation_xp": 7,
                 "top3_damage_xp": (23, 14, 7),
                 "first_hit_xp": 16,
-                "sprite": "stalker",  # TODO(asset): placeholder sprite, add assets/ironback_hauler.png and remove this line
             },
         },
     },
@@ -204,7 +197,6 @@ THREAT_TIERS = {
                 "consolation_xp": 11,
                 "top3_damage_xp": (38, 24, 13),
                 "first_hit_xp": 27,
-                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/storm_harbinger.png and remove this line
             },
             "sand_colossus": {
                 "name": "BLACK SAND COLOSSUS",
@@ -212,7 +204,6 @@ THREAT_TIERS = {
                 "consolation_xp": 12,
                 "top3_damage_xp": (40, 25, 14),
                 "first_hit_xp": 28,
-                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/sand_colossus.png and remove this line
             },
         },
     },
@@ -238,7 +229,6 @@ THREAT_TIERS = {
                 "consolation_xp": 16,
                 "top3_damage_xp": (55, 35, 20),
                 "first_hit_xp": 40,
-                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/mainframe_warden.png and remove this line
             },
             "dune_leviathan": {
                 "name": "ABYSSAL DUNE LEVIATHAN",
@@ -246,7 +236,6 @@ THREAT_TIERS = {
                 "consolation_xp": 18,
                 "top3_damage_xp": (60, 38, 22),
                 "first_hit_xp": 45,
-                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/dune_leviathan.png and remove this line
             },
         },
     },
@@ -269,7 +258,6 @@ THREAT_TIERS = {
                 "consolation_xp": 30,
                 "top3_damage_xp": (100, 65, 40),
                 "first_hit_xp": 75,
-                "sprite": "siege",  # TODO(asset): placeholder sprite, add assets/sand_sovereign.png and remove this line
             },
         },
     },

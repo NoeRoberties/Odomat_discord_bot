@@ -60,6 +60,24 @@ def get_threat_sprite_url(mob_key: str) -> str | None:
     return None
 
 
+def get_tier_icon(tier_key: str) -> tuple[discord.File | None, str | None]:
+    """Load geometric tier badge from assets/tiers/tier_<tier>.png if present."""
+    fname = f"tier_{tier_key.lower()}.png"
+    path = os.path.join(config.ASSETS_DIR, "tiers", fname)
+    if os.path.isfile(path):
+        return discord.File(path, filename=fname), f"attachment://{fname}"
+    return None, None
+
+
+def get_tier_icon_url(tier_key: str) -> str | None:
+    """Return attachment:// URL if a tier icon exists for this tier."""
+    fname = f"tier_{tier_key.lower()}.png"
+    path = os.path.join(config.ASSETS_DIR, "tiers", fname)
+    if os.path.isfile(path):
+        return f"attachment://{fname}"
+    return None
+
+
 # ==========================================
 # PERSISTENT ROLE BUTTONS
 # ==========================================
