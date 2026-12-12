@@ -11,4 +11,4 @@ Supported filenames (`.png`, `.gif`, or `.webp` — animated pixel-art GIFs work
 
 Geometric tier icons live in `assets/tiers/` (`tier_c.png`, `tier_b.png`, `tier_a.png`, `tier_s.png`, `tier_god.png`) and appear next to the threat's name as the embed author icon.
 
-Recommended size: `256x256` for mob sprites and `128x128` for tier icons (nearest-neighbor upscaled so pixel art stays crisp in Discord).
+Recommended size: `224x224`–`320x320` transparent `RGBA` PNGs for mob sprites (`48x48`–`80x80` pixel grids scaling up by tier, nearest-neighbor upscaled so pixel art stays crisp in Discord) and `128x128` for tier icons.
