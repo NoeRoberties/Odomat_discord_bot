@@ -8,9 +8,9 @@ from casi.storage import load_combat_data, save_combat_data
 
 # The three leaderboards. Each one's #1 holds a live role and earns a permanent badge.
 BOARDS = {
-    "xp": {"label": "XP", "badge": "[ALBETRI PRIME]"},
-    "modules": {"label": "Modules", "badge": "[MASTER BUILDER]"},
-    "threats": {"label": "Threats", "badge": "[THREAT HUNTER]"},
+    "xp": {"label": "XP", "badge": "The Veteran"},
+    "modules": {"label": "Modules", "badge": "The Collector"},
+    "threats": {"label": "Threats", "badge": "The Berserker"},
 }
 
 
