@@ -11,8 +11,8 @@ from casi.storage import (
     load_combat_data,
     save_combat_data,
     save_last_fight_msg_ids,
-    sync_server_titles,
 )
+from casi.rankings import record_threat_defeat, sync_server_titles
 from casi.ui import (
     PostFightView,
     get_threat_sprite,
@@ -256,7 +256,7 @@ class MobEncounter:
             embed = discord.Embed(
                 title="🚨 [UNKNOWN THREAT DETECTED]",
                 description=(
-                    f"Unidentified hostile approaching Albetri perimeter.\n"
+                    f"Unidentified threat approaching Albetri perimeter.\n"
                     f"{status_line}\n\n"
                     f"{squad_text}"
                 ),
@@ -266,7 +266,7 @@ class MobEncounter:
             hp_bar, pct = make_hp_bar(self.hp, self.max_hp)
             embed = discord.Embed(
                 description=(
-                    f"Hostile threat identified in Albetri perimeter.\n"
+                    f"Threat identified in Albetri perimeter.\n"
                     f"{status_line}\n\n"
                     f"**Threat HP**\n"
                     f"{hp_bar} **{self.hp}/{self.max_hp}** `({pct}%)`\n\n"
@@ -610,6 +610,7 @@ class MobEncounter:
 
             player["xp"] += final_xp
             player["kills"] += 1
+            record_threat_defeat(player, self.mob_key)
             player["words_typed"] += fstat["words"]
             player["total_damage"] += fstat["damage"]
             player["best_hit"] = max(player["best_hit"], fstat["best_hit"])

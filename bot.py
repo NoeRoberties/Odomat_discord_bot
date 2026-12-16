@@ -6,6 +6,7 @@ from discord.ext import commands
 
 from casi import config
 from casi.commands import register_commands
+from casi.emojis import load_app_emojis
 from casi.encounter import MobEncounter, pick_random_mob
 from casi.storage import (
     load_last_fight_msg_ids,
@@ -46,6 +47,7 @@ class GameBot(commands.Bot):
                     pass
 
     async def setup_hook(self):
+        await load_app_emojis(self)
         self.add_view(PostFightView())
         if self.spawner_task is None or self.spawner_task.done():
             self.spawner_task = asyncio.create_task(self.auto_spawn_loop())

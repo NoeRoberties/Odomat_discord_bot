@@ -19,9 +19,10 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 WELCOME_CHANNEL_ID = get_env_int("WELCOME_CHANNEL_ID")
 PUZZLE_CHANNEL_ID = get_env_int("PUZZLE_CHANNEL_ID")
 
-# Live #1 title roles (supports renamed keys or legacy keys)
-ROLE_ALLTIME_APEX = get_env_int("ROLE_ALLTIME_APEX", "ROLE_ALLTIME_SCRAP")
-ROLE_TOP_DAMAGE = get_env_int("ROLE_TOP_DAMAGE", "ROLE_FASTEST_WPM", "ROLE_DEEPEST_KM")
+# Live #1 roles, one per leaderboard (ROLE_ALLTIME_APEX is the old name of ROLE_TOP_XP)
+ROLE_TOP_XP = get_env_int("ROLE_TOP_XP")
+ROLE_TOP_MODULES = get_env_int("ROLE_TOP_MODULES")
+ROLE_TOP_THREATS = get_env_int("ROLE_TOP_THREATS")
 
 # Opt-in combat ping role
 THREAT_ALERTS_ROLE_ID = get_env_int("THREAT_ALERTS")
@@ -240,7 +241,7 @@ THREAT_TIERS = {
             "total signal blackout", "override master protocol",
             "seismic fault rupture", "corrupted memory cascade",
             "emergency power reroute", "overcharged pulse array",
-            "perimeter walls collapsing", "hostile uplink detected",
+            "perimeter walls collapsing", "threat uplink detected",
             "purge the black sand",
         ],
         "mobs": {

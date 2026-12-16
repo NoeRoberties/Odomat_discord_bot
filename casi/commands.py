@@ -2,6 +2,7 @@ import discord
 from discord import app_commands
 
 from casi import config
+from casi.emojis import tier_emoji
 from casi.avatar import (
     ChestView,
     GarageView,
@@ -13,6 +14,7 @@ from casi.storage import load_combat_data
 from casi.ui import (
     LeaderboardView,
     build_game_guide_embed,
+    build_index_embed,
     build_leaderboard_embed,
     build_stats_embed,
 )
@@ -98,7 +100,8 @@ def register_commands(bot):
 
         tier_key, _, mob = config.find_mob(info)
         await interaction.response.send_message(
-            f"🚨 Spawn initiated: **{mob['name']}** (`{tier_key}`-tier).", ephemeral=True
+            f"🚨 Spawn initiated: **{mob['name']}** ({tier_emoji(tier_key)} **{config.THREAT_TIERS[tier_key]['label']}**).",
+            ephemeral=True,
         )
 
     @spawn_mob.autocomplete("mob")
@@ -120,13 +123,14 @@ def register_commands(bot):
 
     @bot.tree.command(
         name="leaderboard",
-        description="View top Albetri operators by XP or total damage",
+        description="View the top operators by XP, modules collected or threats vanquished",
     )
     @app_commands.describe(scope="Choose which ranking to view")
     @app_commands.choices(
         scope=[
-            app_commands.Choice(name="All-Time XP", value="alltime"),
-            app_commands.Choice(name="Most Damage", value="damage"),
+            app_commands.Choice(name="XP", value="xp"),
+            app_commands.Choice(name="Modules", value="modules"),
+            app_commands.Choice(name="Threats", value="threats"),
         ]
     )
     async def leaderboard(
@@ -140,7 +144,7 @@ def register_commands(bot):
             )
             return
 
-        mode = scope.value if scope else "alltime"
+        mode = scope.value if scope else "xp"
         embed = build_leaderboard_embed(mode, load_combat_data())
         await interaction.response.send_message(embed=embed, view=LeaderboardView(mode))
 
@@ -167,6 +171,22 @@ def register_commands(bot):
 
         embed, avatar_file = result
         await interaction.response.send_message(embed=embed, file=avatar_file)
+
+    @bot.tree.command(
+        name="index",
+        description="See which threats an operator has vanquished",
+    )
+    @app_commands.describe(player="The operator to inspect (leave empty for your own index)")
+    async def index(interaction: discord.Interaction, player: discord.Member | None = None):
+        if interaction.channel_id != config.PUZZLE_CHANNEL_ID:
+            await interaction.response.send_message(
+                f"The threat index can only be checked in <#{config.PUZZLE_CHANNEL_ID}>.",
+                ephemeral=True,
+            )
+            return
+
+        target = player or interaction.user
+        await interaction.response.send_message(embed=build_index_embed(target, load_combat_data()))
 
     # ==========================================
     # 5. CUSTOM ROBOT AVATAR, CHESTS & GARAGE

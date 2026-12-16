@@ -1,7 +1,5 @@
 import json
 
-import discord
-
 from casi import config
 
 
@@ -69,52 +67,3 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
     p.setdefault("equipped_colors", {"body": "white", "energy": "pink"})
 
     return p
-
-
-async def sync_server_titles(guild: discord.Guild):
-    data = load_combat_data()
-    if not data:
-        return
-
-    alltime_players = [(uid, p) for uid, p in data.items() if p.get("xp", 0) > 0]
-    alltime_winner_id = (
-        max(alltime_players, key=lambda x: x[1]["xp"])[0]
-        if alltime_players else None
-    )
-
-    damage_players = [(uid, p) for uid, p in data.items() if p.get("total_damage", 0) > 0]
-    damage_winner_id = (
-        max(damage_players, key=lambda x: x[1]["total_damage"])[0]
-        if damage_players else None
-    )
-
-    async def assign_unique_role(role_id: int | None, winner_uid: str | None, badge_key: str):
-        if not role_id:
-            return
-        role = guild.get_role(role_id)
-        if not role:
-            return
-        winner_int = int(winner_uid) if winner_uid else None
-
-        for member in role.members:
-            if member.id != winner_int:
-                try:
-                    await member.remove_roles(role, reason="CASI title transferred")
-                except discord.Forbidden:
-                    pass
-
-        if winner_int:
-            member = guild.get_member(winner_int)
-            if member and role not in member.roles:
-                try:
-                    await member.add_roles(role, reason="CASI record achieved")
-                except discord.Forbidden:
-                    pass
-            if winner_uid in data:
-                badges = data[winner_uid].setdefault("badges", [])
-                if badge_key not in badges:
-                    badges.append(badge_key)
-
-    await assign_unique_role(config.ROLE_ALLTIME_APEX, alltime_winner_id, "[ALBETRI PRIME]")
-    await assign_unique_role(config.ROLE_TOP_DAMAGE, damage_winner_id, "[HEAVY HITTER]")
-    save_combat_data(data)

@@ -7,6 +7,7 @@ import discord
 from PIL import Image
 
 from casi import config
+from casi.emojis import rarity_emoji
 from casi.storage import get_money, get_player, load_combat_data, save_combat_data
 
 MODULES_DIR = os.path.join(config.ASSETS_DIR, "module_drawings")
@@ -69,35 +70,30 @@ RARITY_META = {
         "label": "Starter",
         "tag": "STARTER",
         "order": 0,
-        "emoji": "⚙️",
         "color": discord.Color.light_grey(),
     },
     "common": {
         "label": "Common",
         "tag": "COMMON",
         "order": 1,
-        "emoji": "⬜",
         "color": discord.Color.light_grey(),
     },
     "rare": {
         "label": "Rare",
         "tag": "RARE",
         "order": 2,
-        "emoji": "🔷",
         "color": discord.Color.teal(),
     },
     "epic": {
         "label": "Epic",
         "tag": "EPIC",
         "order": 3,
-        "emoji": "🟣",
         "color": discord.Color.purple(),
     },
     "legendary": {
         "label": "Legendary",
         "tag": "LEGENDARY",
         "order": 4,
-        "emoji": "✨",
         "color": discord.Color.gold(),
     },
 }
@@ -351,7 +347,7 @@ def build_avatar_embed(
         mod = MODULES[mid]
         rmeta = RARITY_META[mod["rarity"]]
         slot_lines.append(
-            f"**{SLOT_LABELS[slot]}:** {rmeta['emoji']} {mod['name']} `[{rmeta['tag']}]`"
+            f"**{SLOT_LABELS[slot]}:** {rarity_emoji(mod['rarity'])} {mod['name']} `[{rmeta['tag']}]`"
         )
 
     b_info = BODY_COLORS[colors["body"]]
@@ -454,7 +450,7 @@ def build_garage_embed(
         mod = MODULES[mid]
         rmeta = RARITY_META[mod["rarity"]]
         slot_lines.append(
-            f"**{SLOT_LABELS[slot]}:** {rmeta['emoji']} {mod['name']} `[{rmeta['tag']}]`"
+            f"**{SLOT_LABELS[slot]}:** {rarity_emoji(mod['rarity'])} {mod['name']} `[{rmeta['tag']}]`"
         )
 
     b_info = BODY_COLORS[eq_colors["body"]]
@@ -586,6 +582,9 @@ class ChestView(discord.ui.View):
             status_line = f"📦 **Duplicate!** Stored in your inventory (you now own **x{inv[dropped_id]}**)."
         else:
             status_line = "🆕 **NEW MODULE UNLOCKED!** Click below to equip it right away."
+            # Local import: casi.rankings imports this module
+            from casi.rankings import record_new_module
+            record_new_module(player)
 
         save_combat_data(data)
 
@@ -597,8 +596,9 @@ class ChestView(discord.ui.View):
 
         new_avail = get_money(player)
         embed = discord.Embed(
-            title=f"{rmeta['emoji']} {rmeta['tag']} DROP — {mod['name']}!",
+            title=f"{rmeta['tag']} DROP — {mod['name']}!",
             description=(
+                f"{rarity_emoji(mod['rarity'])} **{rmeta['label']}** module\n"
                 f"**Slot:** {SLOT_LABELS[mod['slot']]}\n"
                 f"{status_line}\n\n"
                 f"**{config.CURRENCY_NAME}:** {config.fmt_money(new_avail)} • "
@@ -613,6 +613,11 @@ class ChestView(discord.ui.View):
         await interaction.response.edit_message(
             embed=embed, attachments=[preview_file], view=self
         )
+
+        # A new module can change who leads the Modules leaderboard
+        if not is_dup and interaction.guild:
+            from casi.rankings import sync_server_titles
+            await sync_server_titles(interaction.guild)
 
 
 class GarageView(discord.ui.View):
@@ -693,7 +698,7 @@ class GarageView(discord.ui.View):
                         label=mod["name"],
                         value=mid,
                         description=desc,
-                        emoji=rmeta["emoji"],
+                        emoji=discord.PartialEmoji.from_str(rarity_emoji(mod["rarity"])),
                         default=(equipped[slot] == mid),
                     )
                 )

@@ -3,6 +3,7 @@ import os
 import discord
 
 from casi import config
+from casi.emojis import tier_emoji
 from casi.avatar import (
     MODULES,
     ChestView,
@@ -12,6 +13,7 @@ from casi.avatar import (
     get_owned_modules,
     render_avatar_file,
 )
+from casi.rankings import ranked_players, threats_vanquished, total_threats
 from casi.storage import get_money, load_combat_data
 
 
@@ -81,41 +83,64 @@ def get_tier_icon_url(tier_key: str) -> str | None:
 # ==========================================
 def build_leaderboard_embed(mode: str, data: dict) -> discord.Embed:
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    ranked = ranked_players(data, mode)[:10]
 
-    if mode == "damage":
-        entries = [e for e in data.values() if e.get("total_damage", 0) > 0]
-        title = "💥 CASI Most Damage Leaderboard"
-        footer = "Total damage applied across all threat fights."
-        if not entries:
-            desc = "*No damage records logged yet.*"
-        else:
-            ranked = sorted(entries, key=lambda x: x["total_damage"], reverse=True)[:10]
-            desc = "\n".join(
-                f"{medals.get(i, f'`#{i:02d}`')} **{e['name']}** — **{e['total_damage']:,} DMG** "
-                f"*(Kills: {e.get('kills', 0)} • Best Hit: {e.get('best_hit', 0)} DMG)*"
-                for i, e in enumerate(ranked, start=1)
-            )
-
+    if mode == "modules":
+        title = "📦 Modules Leaderboard"
+        footer = "Most different modules owned • Ties go to whoever got there first."
+        empty = "*Nobody has opened a chest yet.*"
+        total = len(MODULES)
+        line = lambda p, score: f"**{score}/{total}** modules" + (" ✅" if score == total else "")
+    elif mode == "threats":
+        title = "🗂️ Threats Leaderboard"
+        footer = "Most different threats defeated • Ties go to whoever got there first • /index"
+        empty = "*No threat defeated yet.*"
+        total = total_threats()
+        line = lambda p, score: f"**{score}/{total}** threats" + (" ✅" if score == total else "")
     else:
-        entries = [e for e in data.values() if e.get("xp", 0) > 0]
-        title = "🏆 CASI All-Time XP Leaderboard"
-        footer = "Earn XP by intercepting threats in this channel."
-        if not entries:
-            desc = "*No combat records logged yet.*"
-        else:
-            ranked = sorted(entries, key=lambda x: x["xp"], reverse=True)[:10]
-            lines = []
-            for i, e in enumerate(ranked, start=1):
-                rank_title, _, _, _ = config.get_rank_info(e["xp"])
-                short_rank = rank_title.split("//")[-1].strip()
-                lines.append(
-                    f"{medals.get(i, f'`#{i:02d}`')} **{e['name']}** — **{e['xp']:,} XP** "
-                    f"`[{short_rank}]` *(Kills: {e.get('kills', 0)} • Top DMG: {e.get('mvps', 0)})*"
-                )
-            desc = "\n".join(lines)
+        mode = "xp"
+        title = "🏆 XP Leaderboard"
+        footer = "Earn XP by defeating threats in this channel."
+        empty = "*No combat records logged yet.*"
+        line = lambda p, score: (
+            f"`{config.get_rank_info(score)[0].replace(' // ', ' · ')}` • **{score:,} XP**"
+        )
+
+    if ranked:
+        desc = "\n".join(
+            f"{medals.get(i, f'`#{i:02d}`')} **{p['name']}** — {line(p, score)}"
+            for i, (_, p, score) in enumerate(ranked, start=1)
+        )
+    else:
+        desc = empty
 
     embed = discord.Embed(title=title, description=desc, color=discord.Color.gold())
     embed.set_footer(text=footer)
+    return embed
+
+
+def build_index_embed(target: discord.abc.User, data: dict) -> discord.Embed:
+    """Every threat by tier: the ones this player has helped defeat, the rest hidden.
+    Built as one description so the tier icons (custom emojis) render."""
+    p = data.get(str(target.id), {})
+    defeated = p.get("threats_defeated", {})
+    blocks = [f"**{threats_vanquished(p)}/{total_threats()}** threats vanquished"]
+    for tier_key, tier in config.THREAT_TIERS.items():
+        if not tier["mobs"]:
+            continue
+        found = sum(1 for k in tier["mobs"] if k in defeated)
+        lines = [f"{tier_emoji(tier_key)} **{tier['label']}** ({found}/{len(tier['mobs'])})"]
+        lines += [
+            f"✅ {mob['name']} `×{defeated[mob_key]}`" if mob_key in defeated else "🔒 `???`"
+            for mob_key, mob in tier["mobs"].items()
+        ]
+        blocks.append("\n".join(lines))
+    embed = discord.Embed(
+        title=f"🗂️ Threat Index — {target.display_name}",
+        description="\n\n".join(blocks),
+        color=discord.Color.dark_teal(),
+    )
+    embed.set_footer(text="Only threats you helped defeat count.")
     return embed
 
 
@@ -154,7 +179,8 @@ def build_stats_embed(
         name=config.ZERO_WIDTH,  # Invisible title: Discord requires every field to have one
         value=(
             f"{config.CURRENCY_EMOJI} **{config.CURRENCY_NAME}:** {money:,}\n"
-            f"📦 **Modules Unlocked:** {owned_count}/{len(MODULES)}"
+            f"📦 **Modules Unlocked:** {owned_count}/{len(MODULES)}\n"
+            f"🗂️ **Threats Vanquished:** {threats_vanquished(p)}/{total_threats()}"
         ),
         inline=False,
     )
@@ -184,44 +210,57 @@ def build_stats_embed(
 
 
 def build_game_guide_embed() -> discord.Embed:
+    spawn_min = config.SPAWN_MIN_SECONDS // 60
+    spawn_max = config.SPAWN_MAX_SECONDS // 60
+    tiers_line = " · ".join(
+        f"{tier_emoji(key)} **{key}**" for key in config.THREAT_TIERS
+    )
+    money = f"{config.CURRENCY_EMOJI} **{config.CURRENCY_NAME}**"
+
     embed = discord.Embed(
-        title="How to Play — Threat Interception",
+        title="⚔️ THREAT INTERCEPTION",
         description=(
-            "A threat spawns randomly in this channel every **5–10 minutes**. "
-            "Work together to drop its HP bar to `0` by typing the shown words — and race for bonus XP and Scrap."
+            f"Threats hit the Albetri perimeter every **{spawn_min}–{spawn_max} min**.\n"
+            "**Type fast. Hit hard. Get paid.**"
         ),
         color=discord.Color.blurple(),
     )
     embed.add_field(
-        name="How a Fight Works",
+        name="🎯 How to fight",
         value=(
-            f"1. **Join the Fight ({config.REGISTRATION_SECONDS}s):** Click **Join Fight** before the countdown ends (threat HP scales with squad size).\n"
-            "2. **Type the Word:** Type the displayed word or phrase in chat to damage the threat and drain its life bar.\n"
-            "3. **Type Faster, Deal More Damage:** The faster you type, the more damage you deal.\n"
-            "4. **Instant Next Word:** A new word appears right away once every registered player has typed it (or when the timer runs out) — solo players flow continuously.\n"
-            "5. **No Copy-Paste:** Copy-pasted words are automatically rejected."
+            f"**1.** 🚨 Threat spotted → hit **Join Fight** within **{config.REGISTRATION_SECONDS}s**\n"
+            "**2.** ⌨️ Type the word on screen. Faster = more damage\n"
+            "**3.** 💀 Drop its HP to 0 before it escapes\n"
+            "-# Copy-paste is blocked. Only registered players can hit."
         ),
         inline=False,
     )
     embed.add_field(
-        name="Rewards & Custom Avatars",
+        name="⚠️ Know your enemy",
         value=(
-            "• **XP (rank only):** Everyone who lands at least 1 valid word gets base XP when the threat is defeated, plus bonus XP for the top 3 damage dealers and the one landing the killing blow (last hit). XP can't be spent: it only sets your rank.\n"
-            f"• **{config.CURRENCY_EMOJI} {config.CURRENCY_NAME}:** Every defeated threat pays {config.CURRENCY_NAME} to everyone who fought it, and more to the top 3 damage dealers.\n"
-            f"• **Module Chests, Paint & Avatar:** Spend {config.CURRENCY_NAME} on `/chest` to unlock robot parts and in `/garage` (**Paint Shop**) to buy body paints and energy/visor colors. Flex your custom robot in any channel with `/avatar`.\n"
-            "• **Ranks & Live Roles:** Earn XP to rank up and compete for live roles (**All-Time XP #1**, **Most Damage #1**)."
+            f"{tiers_line}\n"
+            "Higher tier = tougher threat, bigger loot.\n"
+            "-# Its identity stays hidden until the fight begins."
         ),
         inline=False,
     )
     embed.add_field(
-        name="Commands",
+        name="💰 Loot",
         value=(
-            "• **`/avatar [player]`** — Show off your custom robot avatar in **any channel**.\n"
-            f"• **`/chest`** — Spend {config.CURRENCY_NAME} to open module chests.\n"
-            "• **`/garage`** — Equip unlocked modules and buy/equip custom body & energy colors.\n"
-            "• **`/leaderboard [scope]`** — View All-Time XP or Most Damage rankings.\n"
-            f"• **`/stats [player]`** — Check XP, rank, {config.CURRENCY_NAME}, and personal records.\n"
-            "• **`/help`** — Show this guide."
+            "✨ **XP** → your rank. Bonus for the top 3 and the killing blow.\n"
+            f"{money} → your wallet. Everyone gets some, the top 3 get more.\n"
+            "👑 #1 in XP, modules or threats holds a live role."
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="🛠️ Commands",
+        value=(
+            f"`/chest` open module chests with {config.CURRENCY_NAME}\n"
+            "`/garage` equip parts & paint your robot\n"
+            "`/avatar` flex your robot (any channel)\n"
+            "`/index` see which threats you've vanquished\n"
+            "`/stats` · `/leaderboard` · `/help`"
         ),
         inline=False,
     )
@@ -230,11 +269,12 @@ def build_game_guide_embed() -> discord.Embed:
 
 class LeaderboardView(discord.ui.View):
     TABS = [
-        ("All-Time XP", "alltime"),
-        ("Most Damage", "damage"),
+        ("XP", "xp"),
+        ("Modules", "modules"),
+        ("Threats", "threats"),
     ]
 
-    def __init__(self, current_mode: str = "alltime"):
+    def __init__(self, current_mode: str = "xp"):
         super().__init__(timeout=300)
         self.current_mode = current_mode
         self._build_buttons()
@@ -287,10 +327,10 @@ class PostFightView(discord.ui.View):
         custom_id="postfight:leaderboard",
     )
     async def leaderboard_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        embed = build_leaderboard_embed("alltime", load_combat_data())
+        embed = build_leaderboard_embed("xp", load_combat_data())
         await interaction.response.send_message(
             embed=embed,
-            view=LeaderboardView("alltime"),
+            view=LeaderboardView("xp"),
             ephemeral=True,
         )
 
