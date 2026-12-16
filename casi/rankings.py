@@ -80,15 +80,26 @@ async def sync_server_titles(guild: discord.Guild):
                 try:
                     await member.remove_roles(role, reason="CASI title transferred")
                 except discord.Forbidden:
-                    pass
+                    print(
+                        f"[TITLE SYNC] Missing permission to remove role '{role.name}' "
+                        f"(move bot role above '{role.name}' in Server Settings -> Roles)."
+                    )
 
         if winner_int:
             member = guild.get_member(winner_int)
+            if member is None:
+                try:
+                    member = await guild.fetch_member(winner_int)
+                except (discord.NotFound, discord.HTTPException):
+                    member = None
             if member and role not in member.roles:
                 try:
                     await member.add_roles(role, reason="CASI record achieved")
                 except discord.Forbidden:
-                    pass
+                    print(
+                        f"[TITLE SYNC] Missing permission to assign role '{role.name}' "
+                        f"(move bot role above '{role.name}' in Server Settings -> Roles)."
+                    )
             badges = data[winner_uid].setdefault("badges", [])
             if badge_key not in badges:
                 badges.append(badge_key)

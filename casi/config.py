@@ -21,7 +21,7 @@ PUZZLE_CHANNEL_ID = get_env_int("PUZZLE_CHANNEL_ID")
 
 # Live #1 roles, one per leaderboard (ROLE_ALLTIME_APEX is the old name of ROLE_TOP_XP)
 ROLE_TOP_XP = get_env_int("ROLE_TOP_XP")
-ROLE_TOP_MODULES = get_env_int("ROLE_TOP_MODULES")
+ROLE_TOP_MODULES = get_env_int("ROLE_TOP_MODULES", "ROLE_TOP_MODULE")
 ROLE_TOP_THREATS = get_env_int("ROLE_TOP_THREATS")
 
 # Opt-in combat ping role

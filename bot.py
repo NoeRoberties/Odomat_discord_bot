@@ -8,6 +8,7 @@ from casi import config
 from casi.commands import register_commands
 from casi.emojis import load_app_emojis
 from casi.encounter import MobEncounter, pick_random_mob
+from casi.rankings import sync_server_titles
 from casi.storage import (
     load_last_fight_msg_ids,
     save_last_fight_msg_ids,
@@ -55,6 +56,8 @@ class GameBot(commands.Bot):
 
     async def on_ready(self):
         print(f"Logged in as {self.user} (ID: {self.user.id})")
+        for guild in self.guilds:
+            await sync_server_titles(guild)
 
     async def on_message(self, message: discord.Message):
         if message.author.bot:
