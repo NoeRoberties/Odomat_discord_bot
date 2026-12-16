@@ -40,16 +40,16 @@ AFK_DROP_MISSES = 2              # Drop non-responding unit from wait list after
 ZERO_WIDTH = "\u200b"
 
 RANKS = [
-    (0, "Tier 0 // Ejected Unit"),
-    (250, "Tier 1 // Scrapper"),
-    (750, "Tier 2 // Scout"),
-    (1500, "Tier 3 // Pathfinder"),
-    (3000, "Tier 4 // Interceptor"),
-    (5500, "Tier 5 // Enforcer"),
-    (9000, "Tier 6 // Vanguard"),
-    (14000, "Tier 7 // Sentinel"),
-    (22000, "Tier 8 // Warden"),
-    (35000, "Tier 9 // Apex Unit"),
+    (0, "Tier 0 // Little Scrap"),
+    (250, "Tier 1 // Trooper"),
+    (750, "Tier 2 // Breaker"),
+    (1500, "Tier 3 // Sharp Blade"),
+    (3000, "Tier 4 // Spectre"),
+    (5500, "Tier 5 // Bastion"),
+    (9000, "Tier 6 // Reaper"),
+    (14000, "Tier 7 // Warlord"),
+    (22000, "Tier 8 // Titan"),
+    (35000, "Tier 9 // The Honored One"),
 ]
 
 # Currency earned by defeating threats, spent on chests and paints (XP is only for rank)

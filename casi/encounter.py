@@ -661,7 +661,7 @@ class MobEncounter:
         for idx, row in enumerate(payout_rows[:10], start=1):
             prefix = medals.get(idx, "•")
             lines.append(
-                f"{prefix} **{row['name']}** — **+{row['xp']} XP** • **+{config.fmt_money(row['money'])}** "
+                f"{prefix} **{row['name']}** — **+{row['xp']} XP** • **+{row['money']} {config.CURRENCY_NAME}** "
                 f"(**{row['damage']} DMG** • {row['words']} hit(s) • best {row['best_hit']} DMG)"
             )
         if len(payout_rows) > 10:
