@@ -7,7 +7,7 @@ import discord
 from PIL import Image
 
 from casi import config
-from casi.storage import get_player, load_combat_data, save_combat_data
+from casi.storage import get_money, get_player, load_combat_data, save_combat_data
 
 MODULES_DIR = os.path.join(config.ASSETS_DIR, "module_drawings")
 AVATAR_SCALE = 4  # 74x71 -> 296x284 crisp nearest-neighbor pixel art
@@ -159,12 +159,6 @@ CHEST_TYPES = {
 # ==========================================
 # PLAYER AVATAR & COLOR HELPERS
 # ==========================================
-def available_xp(player: dict | None) -> int:
-    if not player:
-        return 0
-    return max(0, player.get("xp", 0) - player.get("xp_spent", 0))
-
-
 def get_module_inventory(player: dict | None) -> dict[str, int]:
     """Return dict of module_id -> owned quantity (always includes starter defaults)."""
     inv: dict[str, int] = {mid: 1 for mid in STARTER_MODULES}
@@ -380,7 +374,7 @@ def build_avatar_embed(
 
 
 def build_chest_menu_embed(user: discord.abc.User, player: dict | None) -> discord.Embed:
-    avail = available_xp(player)
+    avail = get_money(player)
     owned = get_owned_modules(player)
     supply = CHEST_TYPES["supply"]
     vault = CHEST_TYPES["vault"]
@@ -388,19 +382,19 @@ def build_chest_menu_embed(user: discord.abc.User, player: dict | None) -> disco
     embed = discord.Embed(
         title="📦 Albetri Module Chests",
         description=(
-            f"Spend earned XP to unlock new robot modules — spending does **not** lower your leaderboard rank.\n\n"
-            f"**Available XP:** `{avail:,} XP`\n"
+            f"Spend {config.CURRENCY_NAME} earned by defeating threats to unlock new robot modules.\n\n"
+            f"**Your {config.CURRENCY_NAME}:** {config.fmt_money(avail)}\n"
             f"**Modules Collected:** `{len(owned)}/{len(MODULES)}`"
         ),
         color=discord.Color.gold(),
     )
     embed.add_field(
-        name=f"📦 {supply['name']} — {supply['cost']} XP",
+        name=f"📦 {supply['name']} — {config.fmt_money(supply['cost'])}",
         value=supply["desc"],
         inline=False,
     )
     embed.add_field(
-        name=f"💎 {vault['name']} — {vault['cost']} XP",
+        name=f"💎 {vault['name']} — {config.fmt_money(vault['cost'])}",
         value=vault["desc"],
         inline=False,
     )
@@ -420,7 +414,7 @@ def build_garage_embed(
     owned_colors = get_owned_colors(player)
     shown_colors = preview_colors or eq_colors
     best_rarity = highest_equipped_rarity(equipped)
-    avail = available_xp(player)
+    avail = get_money(player)
 
     file, img_url = render_avatar_file(equipped, shown_colors, prefix="garage")
 
@@ -432,8 +426,8 @@ def build_garage_embed(
         b_owned = b_id in owned_colors["body"]
         e_owned = e_id in owned_colors["energy"]
 
-        b_status = "`OWNED`" if b_owned else f"`PREVIEW — {b_info['cost']} XP`"
-        e_status = "`OWNED`" if e_owned else f"`PREVIEW — {e_info['cost']} XP`"
+        b_status = "`OWNED`" if b_owned else f"`PREVIEW` — {config.fmt_money(b_info['cost'])}"
+        e_status = "`OWNED`" if e_owned else f"`PREVIEW` — {config.fmt_money(e_info['cost'])}"
 
         embed = discord.Embed(
             title=f"🎨 Paint Shop — {user.display_name}",
@@ -441,7 +435,7 @@ def build_garage_embed(
                 "Pick any pastel **Body Paint** or glowing **Energy Color** below to preview it live on your robot.\n\n"
                 f"**Body Paint:** {b_info['emoji']} {b_info['name']} {b_status}\n"
                 f"**Energy / Visor:** {e_info['emoji']} {e_info['name']} {e_status}\n\n"
-                f"**Available XP:** `{avail:,} XP`"
+                f"**Your {config.CURRENCY_NAME}:** {config.fmt_money(avail)}"
             ),
             color=discord.Color.teal(),
         )
@@ -449,8 +443,7 @@ def build_garage_embed(
         embed.set_footer(
             text=(
                 f"Body Colors: {len(owned_colors['body'])}/{len(BODY_COLORS)} • "
-                f"Energy Colors: {len(owned_colors['energy'])}/{len(ENERGY_COLORS)} • "
-                "Spending XP never lowers leaderboard rank"
+                f"Energy Colors: {len(owned_colors['energy'])}/{len(ENERGY_COLORS)}"
             )
         )
         return embed, file
@@ -480,7 +473,7 @@ def build_garage_embed(
     )
     embed.set_image(url=img_url)
     embed.set_footer(
-        text=f"Unlocked: {len(owned)}/{len(MODULES)} • Available XP: {avail:,} • Flex anywhere with /avatar"
+        text=f"Unlocked: {len(owned)}/{len(MODULES)} • {config.fmt_money(avail)} • Flex anywhere with /avatar"
     )
     return embed, file
 
@@ -500,7 +493,7 @@ class ChestView(discord.ui.View):
         self.clear_items()
         data = load_combat_data()
         player = data.get(str(self.user_id))
-        avail = available_xp(player)
+        avail = get_money(player)
         equipped = get_equipped(player)
 
         for chest_key, style in (
@@ -509,7 +502,7 @@ class ChestView(discord.ui.View):
         ):
             cfg = CHEST_TYPES[chest_key]
             btn = discord.ui.Button(
-                label=f"Open {cfg['name']} ({cfg['cost']} XP)",
+                label=f"Open {cfg['name']} ({cfg['cost']} {config.CURRENCY_NAME})",
                 style=style,
                 disabled=avail < cfg["cost"],
                 row=0,
@@ -567,18 +560,18 @@ class ChestView(discord.ui.View):
         cfg = CHEST_TYPES[chest_key]
         data = load_combat_data()
         player = get_player(data, self.user_id, self.user_name)
-        avail = available_xp(player)
+        avail = get_money(player)
 
         if avail < cfg["cost"]:
             await interaction.response.send_message(
-                f"Not enough Available XP (need **{cfg['cost']} XP**, you have **{avail} XP**).",
+                f"Not enough {config.CURRENCY_NAME} (need {config.fmt_money(cfg['cost'])}, you have {config.fmt_money(avail)}).",
                 ephemeral=True,
             )
             return
 
         inv = get_module_inventory(player)
 
-        player["xp_spent"] = player.get("xp_spent", 0) + cfg["cost"]
+        player["money"] = avail - cfg["cost"]
         dropped_id = roll_chest_module(chest_key)
         is_dup = dropped_id in inv
         mod = MODULES[dropped_id]
@@ -602,13 +595,13 @@ class ChestView(discord.ui.View):
         colors = get_equipped_colors(player)
         preview_file, preview_url = render_avatar_file(preview_eq, colors, prefix="drop")
 
-        new_avail = available_xp(player)
+        new_avail = get_money(player)
         embed = discord.Embed(
             title=f"{rmeta['emoji']} {rmeta['tag']} DROP — {mod['name']}!",
             description=(
                 f"**Slot:** {SLOT_LABELS[mod['slot']]}\n"
                 f"{status_line}\n\n"
-                f"**Available XP:** `{new_avail:,} XP` • "
+                f"**{config.CURRENCY_NAME}:** {config.fmt_money(new_avail)} • "
                 f"**Collection:** `{len(inv)}/{len(MODULES)}`"
             ),
             color=rmeta["color"],
@@ -739,7 +732,7 @@ class GarageView(discord.ui.View):
 
     def _build_paint_controls(self, player: dict | None):
         owned_colors = get_owned_colors(player)
-        avail = available_xp(player)
+        avail = get_money(player)
 
         # Row 0: Body Paint Select | Row 1: Energy Color Select
         for row_idx, (zone, catalog, placeholder) in enumerate(
@@ -751,7 +744,7 @@ class GarageView(discord.ui.View):
             options = []
             for cid, cinfo in catalog.items():
                 is_owned = cid in owned_colors[zone]
-                desc = "Owned" if is_owned else f"Buy for {cinfo['cost']} XP"
+                desc = "Owned" if is_owned else f"Buy for {cinfo['cost']} {config.CURRENCY_NAME}"
                 options.append(
                     discord.SelectOption(
                         label=cinfo["name"],
@@ -806,7 +799,7 @@ class GarageView(discord.ui.View):
             b_cid = self.preview_colors["body"]
             b_info = BODY_COLORS[b_cid]
             buy_body = discord.ui.Button(
-                label=f"Buy Body: {b_info['name']} ({b_info['cost']} XP)",
+                label=f"Buy Body: {b_info['name']} ({b_info['cost']} {config.CURRENCY_NAME})",
                 style=discord.ButtonStyle.success,
                 disabled=avail < b_info["cost"],
                 row=2,
@@ -818,7 +811,7 @@ class GarageView(discord.ui.View):
             e_cid = self.preview_colors["energy"]
             e_info = ENERGY_COLORS[e_cid]
             buy_energy = discord.ui.Button(
-                label=f"Buy Energy: {e_info['name']} ({e_info['cost']} XP)",
+                label=f"Buy Energy: {e_info['name']} ({e_info['cost']} {config.CURRENCY_NAME})",
                 style=discord.ButtonStyle.success,
                 disabled=avail < e_info["cost"],
                 row=2,
@@ -866,7 +859,7 @@ class GarageView(discord.ui.View):
         d = load_combat_data()
         p = get_player(d, self.user_id, self.user_name)
         oc = get_owned_colors(p)
-        avail = available_xp(p)
+        avail = get_money(p)
 
         if cid in oc[zone]:
             ec = get_equipped_colors(p)
@@ -876,11 +869,11 @@ class GarageView(discord.ui.View):
         else:
             if avail < cinfo["cost"]:
                 await interaction.response.send_message(
-                    f"Not enough Available XP (need **{cinfo['cost']} XP**, you have **{avail} XP**).",
+                    f"Not enough {config.CURRENCY_NAME} (need {config.fmt_money(cinfo['cost'])}, you have {config.fmt_money(avail)}).",
                     ephemeral=True,
                 )
                 return
-            p["xp_spent"] = p.get("xp_spent", 0) + cinfo["cost"]
+            p["money"] = avail - cinfo["cost"]
             oc[zone].append(cid)
             p["owned_colors"] = oc
             ec = get_equipped_colors(p)

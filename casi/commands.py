@@ -12,7 +12,6 @@ from casi.avatar import (
 from casi.storage import load_combat_data
 from casi.ui import (
     LeaderboardView,
-    RoleView,
     build_game_guide_embed,
     build_leaderboard_embed,
     build_stats_embed,
@@ -127,7 +126,6 @@ def register_commands(bot):
     @app_commands.choices(
         scope=[
             app_commands.Choice(name="All-Time XP", value="alltime"),
-            app_commands.Choice(name="Daily XP", value="daily"),
             app_commands.Choice(name="Most Damage", value="damage"),
         ]
     )
@@ -148,7 +146,7 @@ def register_commands(bot):
 
     @bot.tree.command(
         name="stats",
-        description="Inspect an operator's XP, rank, streak, and combat records",
+        description="Inspect an operator's XP, rank, and combat records",
     )
     @app_commands.describe(player="The operator to inspect (leave empty for your own stats)")
     async def stats(interaction: discord.Interaction, player: discord.Member | None = None):
@@ -186,7 +184,7 @@ def register_commands(bot):
 
     @bot.tree.command(
         name="chest",
-        description="Spend earned XP to open module chests for your robot avatar",
+        description="Spend Scrap to open module chests for your robot avatar",
     )
     async def chest(interaction: discord.Interaction):
         if interaction.channel_id != config.PUZZLE_CHANNEL_ID:

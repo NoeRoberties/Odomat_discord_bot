@@ -1,9 +1,8 @@
 import asyncio
-import datetime
 import random
 
 import discord
-from discord.ext import commands, tasks
+from discord.ext import commands
 
 from casi import config
 from casi.commands import register_commands
@@ -11,9 +10,8 @@ from casi.encounter import MobEncounter, pick_random_mob
 from casi.storage import (
     load_last_fight_msg_ids,
     save_last_fight_msg_ids,
-    sync_server_titles,
 )
-from casi.ui import PostFightView, RoleView
+from casi.ui import PostFightView
 
 
 class GameBot(commands.Bot):
@@ -48,10 +46,7 @@ class GameBot(commands.Bot):
                     pass
 
     async def setup_hook(self):
-        self.add_view(RoleView())
         self.add_view(PostFightView())
-        if not daily_title_reset.is_running():
-            daily_title_reset.start()
         if self.spawner_task is None or self.spawner_task.done():
             self.spawner_task = asyncio.create_task(self.auto_spawn_loop())
         await self.tree.sync()
@@ -119,12 +114,6 @@ class GameBot(commands.Bot):
 
 bot = GameBot()
 register_commands(bot)
-
-
-@tasks.loop(time=datetime.time(hour=0, minute=1))  # Runs daily at 00:01
-async def daily_title_reset():
-    for guild in bot.guilds:
-        await sync_server_titles(guild)
 
 if __name__ == "__main__":
     bot.run(config.BOT_TOKEN)

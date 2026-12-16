@@ -6,12 +6,12 @@ import discord
 
 from casi import config
 from casi.storage import (
+    get_money,
     get_player,
     load_combat_data,
     save_combat_data,
     save_last_fight_msg_ids,
     sync_server_titles,
-    update_streak_on_kill,
 )
 from casi.ui import (
     PostFightView,
@@ -106,7 +106,7 @@ class MobEncounter:
 
         # Per-player fight stats: uid -> dict
         self.participants: dict[int, dict] = {}
-        self.first_hitter_id: int | None = None
+        self.last_hitter_id: int | None = None  # Player who landed the killing blow
         self.round_done_event = asyncio.Event()
         self.input_lock = asyncio.Lock()
 
@@ -197,8 +197,8 @@ class MobEncounter:
             damage = max(15, round(18 + speed_score * 0.55))
 
             self.hp = max(0, self.hp - damage)
-            if self.first_hitter_id is None:
-                self.first_hitter_id = uid
+            if self.hp <= 0:
+                self.last_hitter_id = uid
 
             pstat = self.participants.setdefault(
                 uid,
@@ -583,7 +583,9 @@ class MobEncounter:
             top3_bonus_by_uid[uid] = top3_xp_table[idx]
 
         consolation_xp = self.mob["consolation_xp"]
-        first_hit_xp = self.mob["first_hit_xp"]
+        last_hit_xp = self.mob["last_hit_xp"]
+        base_money = self.mob["money"]
+        top3_money_table = self.mob["top3_money"]
 
         payout_rows = []
         rank_ups = []
@@ -592,24 +594,22 @@ class MobEncounter:
             player = get_player(data, uid, fstat["name"])
             old_rank, _, _, _ = config.get_rank_info(player["xp"])
 
-            is_first_today, streak = update_streak_on_kill(player)
             dmg_rank = top3_rank_by_uid.get(uid)
             dmg_bonus_xp = top3_bonus_by_uid.get(uid, 0)
-            is_first_hitter = uid == self.first_hitter_id
+            is_last_hitter = uid == self.last_hitter_id
 
             raw_xp = consolation_xp + dmg_bonus_xp
-            if is_first_hitter:
-                raw_xp += first_hit_xp
+            if is_last_hitter:
+                raw_xp += last_hit_xp
 
-            streak_bonus_pct = min(25, max(0, (streak - 1) * 5))
-            daily_first_pct = 50 if is_first_today else 0
-            total_mult = 1.0 + (streak_bonus_pct + daily_first_pct) / 100.0
-            final_xp = round(raw_xp * total_mult)
+            final_xp = raw_xp
+
+            # Scrap: base for everyone, more for the top 3 damage dealers
+            earned_money = base_money + (top3_money_table[dmg_rank - 1] if dmg_rank else 0)
+            player["money"] = get_money(player) + earned_money
 
             player["xp"] += final_xp
-            player["daily_xp"] += final_xp
             player["kills"] += 1
-            player["daily_kills"] += 1
             player["words_typed"] += fstat["words"]
             player["total_damage"] += fstat["damage"]
             player["best_hit"] = max(player["best_hit"], fstat["best_hit"])
@@ -617,8 +617,8 @@ class MobEncounter:
                 player["mvps"] += 1
             if dmg_rank is not None:
                 player["top3_hits"] += 1
-            if is_first_hitter:
-                player["first_hits"] += 1
+            if is_last_hitter:
+                player["last_hits"] += 1
 
             new_rank, _, _, _ = config.get_rank_info(player["xp"])
             if new_rank != old_rank:
@@ -628,6 +628,7 @@ class MobEncounter:
                 {
                     "name": fstat["name"],
                     "xp": final_xp,
+                    "money": earned_money,
                     "words": fstat["words"],
                     "damage": fstat["damage"],
                     "best_hit": fstat["best_hit"],
@@ -643,14 +644,15 @@ class MobEncounter:
 
         medals = {1: "🥇", 2: "🥈", 3: "🥉"}
         top3_lines = [
-            f"{medals[idx]} {p['name']} (`{p['damage']} DMG` • `+{top3_xp_table[idx - 1]} XP`)"
+            f"{medals[idx]} {p['name']} (`{p['damage']} DMG` • `+{top3_xp_table[idx - 1]} XP` • "
+            f"`+{top3_money_table[idx - 1]} {config.CURRENCY_NAME}`)"
             for idx, (_, p) in enumerate(ranked_by_dmg[:3], start=1)
         ]
         top_damage_text = "\n".join(top3_lines)
 
-        first_hitter_name = (
-            self.participants[self.first_hitter_id]["name"]
-            if self.first_hitter_id in self.participants
+        last_hitter_name = (
+            self.participants[self.last_hitter_id]["name"]
+            if self.last_hitter_id in self.participants
             else "Unknown"
         )
 
@@ -658,11 +660,11 @@ class MobEncounter:
         for idx, row in enumerate(payout_rows[:10], start=1):
             prefix = medals.get(idx, "•")
             lines.append(
-                f"{prefix} **{row['name']}** — **+{row['xp']} XP** "
+                f"{prefix} **{row['name']}** — **+{row['xp']} XP** • **+{config.fmt_money(row['money'])}** "
                 f"(**{row['damage']} DMG** • {row['words']} hit(s) • best {row['best_hit']} DMG)"
             )
         if len(payout_rows) > 10:
-            lines.append(f"*...and {len(payout_rows) - 10} more player(s) received participation XP.*")
+            lines.append(f"*...and {len(payout_rows) - 10} more player(s) received participation XP and {config.CURRENCY_NAME}.*")
 
         empty_bar, _ = make_hp_bar(0, self.max_hp)
         embed = discord.Embed(
@@ -671,8 +673,8 @@ class MobEncounter:
                 f"**Threat HP**\n"
                 f"{empty_bar} **0/{self.max_hp} HP** `(0%)`\n\n"
                 f"🏆 **Most Damage:**\n{top_damage_text}\n\n"
-                f"⚡ **First Hit:** {first_hitter_name} (`+{first_hit_xp} XP`)\n"
-                f"🎁 **Participation Base:** `+{consolation_xp} XP`"
+                f"⚡ **Last Hit:** {last_hitter_name} (`+{last_hit_xp} XP`)\n"
+                f"🎁 **Participation Base:** `+{consolation_xp} XP` • `+{base_money} {config.CURRENCY_NAME}`"
             ),
             color=discord.Color.green(),
         )

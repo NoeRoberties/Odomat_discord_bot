@@ -1,4 +1,3 @@
-from datetime import date
 import os
 
 import discord
@@ -7,14 +6,13 @@ from casi import config
 from casi.avatar import (
     MODULES,
     ChestView,
-    available_xp,
     build_chest_menu_embed,
     get_equipped,
     get_equipped_colors,
     get_owned_modules,
     render_avatar_file,
 )
-from casi.storage import effective_streak, load_combat_data
+from casi.storage import get_money, load_combat_data
 
 
 def make_bar(current: int, maximum: int, length: int = 14) -> str:
@@ -79,67 +77,12 @@ def get_tier_icon_url(tier_key: str) -> str | None:
 
 
 # ==========================================
-# PERSISTENT ROLE BUTTONS
-# ==========================================
-class RoleButton(discord.ui.Button):
-    def __init__(self, label: str, role_id: int, style: discord.ButtonStyle):
-        super().__init__(
-            label=label,
-            style=style,
-            custom_id=f"role_btn:{role_id}",
-        )
-        self.role_id = role_id
-
-    async def callback(self, interaction: discord.Interaction):
-        role = interaction.guild.get_role(self.role_id)
-        if not role:
-            await interaction.response.send_message("Role not found.", ephemeral=True)
-            return
-
-        if role in interaction.user.roles:
-            await interaction.user.remove_roles(role)
-            await interaction.response.send_message(
-                f"➖ Removed **{role.name}**.", ephemeral=True
-            )
-        else:
-            await interaction.user.add_roles(role)
-            await interaction.response.send_message(
-                f"✅ Added **{role.name}**.", ephemeral=True
-            )
-
-
-class RoleView(discord.ui.View):
-    def __init__(self):
-        super().__init__(timeout=None)
-        for label, (role_id, style) in config.SELF_ROLES.items():
-            self.add_item(RoleButton(label, role_id, style))
-
-
-# ==========================================
 # EMBED BUILDERS & INTERACTIVE VIEWS
 # ==========================================
 def build_leaderboard_embed(mode: str, data: dict) -> discord.Embed:
-    today = str(date.today())
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
 
-    if mode == "daily":
-        entries = [
-            e for e in data.values()
-            if e.get("daily_date") == today and e.get("daily_xp", 0) > 0
-        ]
-        title = f"📅 CASI Daily Leaderboard ({today})"
-        footer = "Daily XP resets every day at midnight."
-        if not entries:
-            desc = "*No threats neutralized today yet. Wait for the next spawn to claim #1!*"
-        else:
-            ranked = sorted(entries, key=lambda x: x["daily_xp"], reverse=True)[:10]
-            desc = "\n".join(
-                f"{medals.get(i, f'`#{i:02d}`')} **{e['name']}** — **{e['daily_xp']} XP** "
-                f"*(Kills today: {e.get('daily_kills', 0)})*"
-                for i, e in enumerate(ranked, start=1)
-            )
-
-    elif mode == "damage":
+    if mode == "damage":
         entries = [e for e in data.values() if e.get("total_damage", 0) > 0]
         title = "💥 CASI Most Damage Leaderboard"
         footer = "Total damage applied across all threat fights."
@@ -186,7 +129,7 @@ def build_stats_embed(
 
     p = data[uid]
     xp = p.get("xp", 0)
-    avail = available_xp(p)
+    money = get_money(p)
     owned_count = len(get_owned_modules(p))
     equipped = get_equipped(p)
     colors = get_equipped_colors(p)
@@ -198,12 +141,6 @@ def build_stats_embed(
     else:
         rank_progress = f"`{make_bar(1, 1, length=12)}` **MAX CLEARANCE REACHED** ({xp:,} XP)"
 
-    today = str(date.today())
-    daily_xp = p.get("daily_xp", 0) if p.get("daily_date") == today else 0
-    daily_kills = p.get("daily_kills", 0) if p.get("daily_date") == today else 0
-    cur_streak = effective_streak(p)
-    streak_pct = min(25, max(0, (cur_streak - 1) * 5))
-
     avatar_file, avatar_url = render_avatar_file(equipped, colors, prefix="stats")
 
     embed = discord.Embed(
@@ -214,11 +151,9 @@ def build_stats_embed(
     embed.set_thumbnail(url=avatar_url)
 
     embed.add_field(
-        name="✨ Experience & Streak",
+        name=config.ZERO_WIDTH,  # Invisible title: Discord requires every field to have one
         value=(
-            f"**All-Time XP:** {xp:,} *(Available for Chests: {avail:,} XP)*\n"
-            f"**Today:** {daily_xp:,} XP *(Kills: {daily_kills})*\n"
-            f"🔥 **Daily Streak:** {cur_streak} day(s) *(Best: {p.get('best_streak', 0)}d • Bonus: +{streak_pct}%)*\n"
+            f"{config.CURRENCY_EMOJI} **{config.CURRENCY_NAME}:** {money:,}\n"
             f"📦 **Modules Unlocked:** {owned_count}/{len(MODULES)}"
         ),
         inline=False,
@@ -237,7 +172,7 @@ def build_stats_embed(
         value=(
             f"**Top Damage (#1):** {p.get('mvps', 0)}\n"
             f"**Top-3 Damage:** {p.get('top3_hits', 0)}\n"
-            f"**First Hits:** {p.get('first_hits', 0)}"
+            f"**Last Hits:** {p.get('last_hits', 0)}"
         ),
         inline=True,
     )
@@ -253,7 +188,7 @@ def build_game_guide_embed() -> discord.Embed:
         title="How to Play — Threat Interception",
         description=(
             "A threat spawns randomly in this channel every **5–10 minutes**. "
-            "Work together to drop its HP bar to `0` by typing the shown words — and race for bonus XP."
+            "Work together to drop its HP bar to `0` by typing the shown words — and race for bonus XP and Scrap."
         ),
         color=discord.Color.blurple(),
     )
@@ -271,11 +206,10 @@ def build_game_guide_embed() -> discord.Embed:
     embed.add_field(
         name="Rewards & Custom Avatars",
         value=(
-            "• **Participation XP:** Everyone who lands at least 1 valid word gets base XP when the threat is defeated.\n"
-            "• **Top Damage & First Hit:** Bonus XP for the 3 players dealing the most damage and for the one landing the first hit.\n"
-            "• **Daily Bonuses:** **+50% XP** on your first fight each day, plus up to **+25% XP** for playing on consecutive days.\n"
-            "• **Module Chests, Paint & Avatar:** Spend earned XP on `/chest` to unlock robot parts and in `/garage` (**Paint Shop**) to buy pastel body paints and custom energy/visor colors (spending never lowers your leaderboard rank!). Flex your custom robot in any channel with `/avatar`.\n"
-            "• **Ranks & Live Roles:** Earn XP to rank up and compete for live roles (**Daily XP #1**, **All-Time XP #1**, **Most Damage #1**)."
+            "• **XP (rank only):** Everyone who lands at least 1 valid word gets base XP when the threat is defeated, plus bonus XP for the top 3 damage dealers and the one landing the killing blow (last hit). XP can't be spent: it only sets your rank.\n"
+            f"• **{config.CURRENCY_EMOJI} {config.CURRENCY_NAME}:** Every defeated threat pays {config.CURRENCY_NAME} to everyone who fought it, and more to the top 3 damage dealers.\n"
+            f"• **Module Chests, Paint & Avatar:** Spend {config.CURRENCY_NAME} on `/chest` to unlock robot parts and in `/garage` (**Paint Shop**) to buy body paints and energy/visor colors. Flex your custom robot in any channel with `/avatar`.\n"
+            "• **Ranks & Live Roles:** Earn XP to rank up and compete for live roles (**All-Time XP #1**, **Most Damage #1**)."
         ),
         inline=False,
     )
@@ -283,22 +217,20 @@ def build_game_guide_embed() -> discord.Embed:
         name="Commands",
         value=(
             "• **`/avatar [player]`** — Show off your custom robot avatar in **any channel**.\n"
-            "• **`/chest`** — Spend earned XP to open module chests.\n"
+            f"• **`/chest`** — Spend {config.CURRENCY_NAME} to open module chests.\n"
             "• **`/garage`** — Equip unlocked modules and buy/equip custom body & energy colors.\n"
-            "• **`/leaderboard [scope]`** — View All-Time XP, Daily XP, or Most Damage rankings.\n"
-            "• **`/stats [player]`** — Check XP, rank, daily streak, and personal records.\n"
+            "• **`/leaderboard [scope]`** — View All-Time XP or Most Damage rankings.\n"
+            f"• **`/stats [player]`** — Check XP, rank, {config.CURRENCY_NAME}, and personal records.\n"
             "• **`/help`** — Show this guide."
         ),
         inline=False,
     )
-    embed.set_footer(text="Want a ping when a threat spawns? Grab the Threat Alerts role in the rules channel.")
     return embed
 
 
 class LeaderboardView(discord.ui.View):
     TABS = [
         ("All-Time XP", "alltime"),
-        ("Daily XP", "daily"),
         ("Most Damage", "damage"),
     ]
 

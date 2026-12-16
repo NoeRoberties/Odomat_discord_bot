@@ -17,27 +17,14 @@ def get_env_int(*keys: str) -> int | None:
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 WELCOME_CHANNEL_ID = get_env_int("WELCOME_CHANNEL_ID")
-RULES_CHANNEL_ID = get_env_int("RULES_CHANNEL_ID")
 PUZZLE_CHANNEL_ID = get_env_int("PUZZLE_CHANNEL_ID")
 
 # Live #1 title roles (supports renamed keys or legacy keys)
-ROLE_DAILY_APEX = get_env_int("ROLE_DAILY_APEX", "ROLE_DAILY_CHAMP")
 ROLE_ALLTIME_APEX = get_env_int("ROLE_ALLTIME_APEX", "ROLE_ALLTIME_SCRAP")
 ROLE_TOP_DAMAGE = get_env_int("ROLE_TOP_DAMAGE", "ROLE_FASTEST_WPM", "ROLE_DEEPEST_KM")
 
 # Opt-in combat ping role
 THREAT_ALERTS_ROLE_ID = get_env_int("THREAT_ALERTS")
-
-SELF_ROLES: dict[str, tuple[int, discord.ButtonStyle]] = {}
-for _label, _env_key, _style in [
-    ("Official News", "OFFICIAL_NEWS", discord.ButtonStyle.primary),
-    ("Patch Notes", "PATCH_NOTES", discord.ButtonStyle.success),
-    ("Playtest Alerts", "PLAYTEST_ALERTS", discord.ButtonStyle.danger),
-    ("Threat Alerts", "THREAT_ALERTS", discord.ButtonStyle.secondary),
-]:
-    _role_id = get_env_int(_env_key)
-    if _role_id:
-        SELF_ROLES[_label] = (_role_id, _style)
 
 DATA_FILE = os.path.join(BASE_DIR, "combat_data.json")
 LAST_FIGHT_FILE = os.path.join(BASE_DIR, "last_fight_msgs.json")
@@ -64,12 +51,22 @@ RANKS = [
     (35000, "Tier 9 // Apex Unit"),
 ]
 
+# Currency earned by defeating threats, spent on chests and paints (XP is only for rank)
+CURRENCY_NAME = "Scrap"
+CURRENCY_EMOJI = "🔩"
+
+
+def fmt_money(amount: int) -> str:
+    """Formats an amount, e.g. 🔩 120 Scrap."""
+    return f"{CURRENCY_EMOJI} {amount:,} {CURRENCY_NAME}"
+
+
 ROUND_SECONDS = 10               # Time to type each word, same for every threat
 IDLE_RETREAT_ROUNDS = 3          # Threat retreats after this many turns in a row with no hits
 
 # Threat tiers. A spawn first rolls a tier (by weight), then picks one of its mobs at random.
 # Everything in a tier (spawn weight, color, turns before escape, words) is shared by its mobs.
-# Each mob has its own HP and XP rewards; its sprite is assets/<mob_key>.(png|gif|webp),
+# Each mob has its own HP, XP rewards (rank only) and Scrap rewards (spent in /chest and /garage); its sprite is assets/<mob_key>.(png|gif|webp),
 # or assets/<sprite>.(png|gif|webp) if the mob sets an optional "sprite" key.
 # Tiers with no mobs yet are skipped when rolling a random spawn.
 THREAT_TIERS = {
@@ -92,35 +89,45 @@ THREAT_TIERS = {
                 "hp": 220,
                 "consolation_xp": 4,
                 "top3_damage_xp": (12, 7, 4),
-                "first_hit_xp": 8,
+                "last_hit_xp": 8,
+                "money": 6,
+                "top3_money": (12, 7, 4),
             },
             "sand_mite": {
                 "name": "SAND MITE",
                 "hp": 190,
                 "consolation_xp": 3,
                 "top3_damage_xp": (10, 6, 3),
-                "first_hit_xp": 7,
+                "last_hit_xp": 7,
+                "money": 4,
+                "top3_money": (10, 6, 3),
             },
             "scrap_crawler": {
                 "name": "SCRAP CRAWLER",
                 "hp": 205,
                 "consolation_xp": 4,
                 "top3_damage_xp": (11, 6, 4),
-                "first_hit_xp": 7,
+                "last_hit_xp": 7,
+                "money": 6,
+                "top3_money": (11, 6, 4),
             },
             "relay_wisp": {
                 "name": "RELAY WISP",
                 "hp": 240,
                 "consolation_xp": 4,
                 "top3_damage_xp": (13, 8, 4),
-                "first_hit_xp": 8,
+                "last_hit_xp": 8,
+                "money": 6,
+                "top3_money": (13, 8, 4),
             },
             "rust_sentry": {
                 "name": "RUST SENTRY",
                 "hp": 260,
                 "consolation_xp": 5,
                 "top3_damage_xp": (14, 8, 5),
-                "first_hit_xp": 9,
+                "last_hit_xp": 9,
+                "money": 8,
+                "top3_money": (14, 8, 5),
             },
         },
     },
@@ -144,28 +151,36 @@ THREAT_TIERS = {
                 "hp": 380,
                 "consolation_xp": 6,
                 "top3_damage_xp": (20, 12, 6),
-                "first_hit_xp": 14,
+                "last_hit_xp": 14,
+                "money": 9,
+                "top3_money": (20, 12, 6),
             },
             "dust_reaver": {
                 "name": "DUST REAVER",
                 "hp": 360,
                 "consolation_xp": 6,
                 "top3_damage_xp": (19, 11, 6),
-                "first_hit_xp": 13,
+                "last_hit_xp": 13,
+                "money": 9,
+                "top3_money": (19, 11, 6),
             },
             "glass_viper": {
                 "name": "GLASS VIPER",
                 "hp": 400,
                 "consolation_xp": 7,
                 "top3_damage_xp": (21, 13, 7),
-                "first_hit_xp": 15,
+                "last_hit_xp": 15,
+                "money": 10,
+                "top3_money": (21, 13, 7),
             },
             "ironback_hauler": {
                 "name": "IRONBACK HAULER",
                 "hp": 430,
                 "consolation_xp": 7,
                 "top3_damage_xp": (23, 14, 7),
-                "first_hit_xp": 16,
+                "last_hit_xp": 16,
+                "money": 10,
+                "top3_money": (23, 14, 7),
             },
         },
     },
@@ -189,21 +204,27 @@ THREAT_TIERS = {
                 "hp": 600,
                 "consolation_xp": 10,
                 "top3_damage_xp": (35, 22, 12),
-                "first_hit_xp": 25,
+                "last_hit_xp": 25,
+                "money": 15,
+                "top3_money": (35, 22, 12),
             },
             "storm_harbinger": {
                 "name": "STORM HARBINGER",
                 "hp": 650,
                 "consolation_xp": 11,
                 "top3_damage_xp": (38, 24, 13),
-                "first_hit_xp": 27,
+                "last_hit_xp": 27,
+                "money": 16,
+                "top3_money": (38, 24, 13),
             },
             "sand_colossus": {
                 "name": "BLACK SAND COLOSSUS",
                 "hp": 700,
                 "consolation_xp": 12,
                 "top3_damage_xp": (40, 25, 14),
-                "first_hit_xp": 28,
+                "last_hit_xp": 28,
+                "money": 18,
+                "top3_money": (40, 25, 14),
             },
         },
     },
@@ -228,14 +249,18 @@ THREAT_TIERS = {
                 "hp": 950,
                 "consolation_xp": 16,
                 "top3_damage_xp": (55, 35, 20),
-                "first_hit_xp": 40,
+                "last_hit_xp": 40,
+                "money": 24,
+                "top3_money": (55, 35, 20),
             },
             "dune_leviathan": {
                 "name": "ABYSSAL DUNE LEVIATHAN",
                 "hp": 1050,
                 "consolation_xp": 18,
                 "top3_damage_xp": (60, 38, 22),
-                "first_hit_xp": 45,
+                "last_hit_xp": 45,
+                "money": 27,
+                "top3_money": (60, 38, 22),
             },
         },
     },
@@ -257,7 +282,9 @@ THREAT_TIERS = {
                 "hp": 1500,
                 "consolation_xp": 30,
                 "top3_damage_xp": (100, 65, 40),
-                "first_hit_xp": 75,
+                "last_hit_xp": 75,
+                "money": 45,
+                "top3_money": (100, 65, 40),
             },
         },
     },
