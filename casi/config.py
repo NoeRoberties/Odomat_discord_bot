@@ -300,6 +300,17 @@ def find_mob(mob_key: str) -> tuple[str, dict, dict] | None:
     return None
 
 
+def get_rank_level(xp: int) -> int:
+    """Returns 0-based rank index (0 for Tier 0 up to len(RANKS) - 1)."""
+    level = 0
+    for idx, (thresh, _) in enumerate(RANKS):
+        if xp >= thresh:
+            level = idx
+        else:
+            break
+    return level
+
+
 def get_rank_info(xp: int) -> tuple[str, int | None, str | None, int]:
     """Returns (current_rank_title, next_threshold, next_rank_title, current_threshold)."""
     current_thresh, current_title = RANKS[0]

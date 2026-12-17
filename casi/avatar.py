@@ -99,36 +99,54 @@ RARITY_META = {
     },
 }
 
+# Stat bonus per module rarity (each unlockable module improves ONE stat)
+RARITY_STAT_VALUES = {
+    "starter":   {"damage": 0,  "crit": 0,  "earning": 0},
+    "common":    {"damage": 4,  "crit": 3,  "earning": 5},
+    "rare":      {"damage": 8,  "crit": 6,  "earning": 10},
+    "epic":      {"damage": 13, "crit": 10, "earning": 16},
+    "legendary": {"damage": 20, "crit": 15, "earning": 24},
+}
+
+# Stat bonus gained per Clearance Rank level above Tier 0
+LEVEL_STAT_STEP = {"damage": 2, "crit": 1, "earning": 2}
+
+STAT_LABELS = {
+    "damage": "DMG",
+    "crit": "Crit",
+    "earning": "Earning",
+}
+
 # Full catalog of all 24 module sprites in assets/module_drawings/ (3 defaults + 21 unlockable)
 MODULES: dict[str, dict] = {
     # --- Starter Defaults ---
-    "legDefault": {"name": "Standard Legs", "slot": "leg", "rarity": "starter"},
-    "leftDefault": {"name": "Standard Left Arm", "slot": "left", "rarity": "starter"},
-    "rightDefault": {"name": "Standard Right Arm", "slot": "right", "rarity": "starter"},
+    "legDefault": {"name": "Standard Legs", "slot": "leg", "rarity": "starter", "stat": None},
+    "leftDefault": {"name": "Standard Left Arm", "slot": "left", "rarity": "starter", "stat": None},
+    "rightDefault": {"name": "Standard Right Arm", "slot": "right", "rarity": "starter", "stat": None},
     # --- Legs ---
-    "leg1": {"name": "Crawler Treads", "slot": "leg", "rarity": "rare"},
-    "leg2": {"name": "Plasma Thruster", "slot": "leg", "rarity": "legendary"},
-    "leg3": {"name": "Strider Legs", "slot": "leg", "rarity": "common"},
-    "leg4": {"name": "Booster Greaves", "slot": "leg", "rarity": "rare"},
-    "leg5": {"name": "Rover Wheels", "slot": "leg", "rarity": "common"},
-    "leg6": {"name": "Titan Boots", "slot": "leg", "rarity": "rare"},
-    "leg7": {"name": "Sand Flippers", "slot": "leg", "rarity": "common"},
+    "leg1": {"name": "Crawler Treads", "slot": "leg", "rarity": "rare", "stat": "damage"},
+    "leg2": {"name": "Plasma Thruster", "slot": "leg", "rarity": "legendary", "stat": "crit"},
+    "leg3": {"name": "Strider Legs", "slot": "leg", "rarity": "common", "stat": "crit"},
+    "leg4": {"name": "Booster Greaves", "slot": "leg", "rarity": "rare", "stat": "crit"},
+    "leg5": {"name": "Rover Wheels", "slot": "leg", "rarity": "common", "stat": "earning"},
+    "leg6": {"name": "Titan Boots", "slot": "leg", "rarity": "rare", "stat": "damage"},
+    "leg7": {"name": "Sand Flippers", "slot": "leg", "rarity": "common", "stat": "earning"},
     # --- Left Arm ---
-    "left1": {"name": "Utility Claw", "slot": "left", "rarity": "common"},
-    "left2": {"name": "Plasma Cannon", "slot": "left", "rarity": "epic"},
-    "left3": {"name": "Heavy Pincer", "slot": "left", "rarity": "common"},
-    "left4": {"name": "Plasma Blade", "slot": "left", "rarity": "legendary"},
-    "left5": {"name": "Grapple Claw", "slot": "left", "rarity": "rare"},
-    "left6": {"name": "Rotary Minigun", "slot": "left", "rarity": "epic"},
-    "left7": {"name": "Power Fist", "slot": "left", "rarity": "rare"},
+    "left1": {"name": "Utility Claw", "slot": "left", "rarity": "common", "stat": "earning"},
+    "left2": {"name": "Plasma Cannon", "slot": "left", "rarity": "epic", "stat": "damage"},
+    "left3": {"name": "Heavy Pincer", "slot": "left", "rarity": "common", "stat": "damage"},
+    "left4": {"name": "Plasma Blade", "slot": "left", "rarity": "legendary", "stat": "damage"},
+    "left5": {"name": "Grapple Claw", "slot": "left", "rarity": "rare", "stat": "earning"},
+    "left6": {"name": "Rotary Minigun", "slot": "left", "rarity": "epic", "stat": "crit"},
+    "left7": {"name": "Power Fist", "slot": "left", "rarity": "rare", "stat": "damage"},
     # --- Right Arm ---
-    "right1": {"name": "Mining Drill", "slot": "right", "rarity": "common"},
-    "right2": {"name": "Holo-Shield", "slot": "right", "rarity": "legendary"},
-    "right3": {"name": "Vibro-Blade", "slot": "right", "rarity": "rare"},
-    "right4": {"name": "Arc Whip", "slot": "right", "rarity": "epic"},
-    "right5": {"name": "Riot Shield", "slot": "right", "rarity": "epic"},
-    "right6": {"name": "Harpoon Lance", "slot": "right", "rarity": "common"},
-    "right7": {"name": "Scrap Hook", "slot": "right", "rarity": "common"},
+    "right1": {"name": "Mining Drill", "slot": "right", "rarity": "common", "stat": "earning"},
+    "right2": {"name": "Holo-Shield", "slot": "right", "rarity": "legendary", "stat": "earning"},
+    "right3": {"name": "Vibro-Blade", "slot": "right", "rarity": "rare", "stat": "crit"},
+    "right4": {"name": "Arc Whip", "slot": "right", "rarity": "epic", "stat": "crit"},
+    "right5": {"name": "Riot Shield", "slot": "right", "rarity": "epic", "stat": "earning"},
+    "right6": {"name": "Harpoon Lance", "slot": "right", "rarity": "common", "stat": "crit"},
+    "right7": {"name": "Scrap Hook", "slot": "right", "rarity": "common", "stat": "earning"},
 }
 
 SLOT_LABELS = {
@@ -222,6 +240,51 @@ def highest_equipped_rarity(equipped: dict[str, str]) -> str:
             best_order = order
             best = rarity
     return best
+
+
+def get_module_bonus(mid: str) -> tuple[str | None, int]:
+    """Return (stat_key, bonus_pct) for a module."""
+    mod = MODULES.get(mid)
+    if not mod:
+        return None, 0
+    stat = mod.get("stat")
+    if not stat:
+        return None, 0
+    val = RARITY_STAT_VALUES.get(mod["rarity"], {}).get(stat, 0)
+    return stat, val
+
+
+def format_module_bonus(mid: str) -> str:
+    stat, val = get_module_bonus(mid)
+    if not stat or val <= 0:
+        return "No bonus"
+    return f"+{val}% {STAT_LABELS[stat]}"
+
+
+def get_player_combat_stats(player: dict | None) -> dict[str, int]:
+    """Compute total Damage %, Crit %, and Earning % from rank level + equipped modules."""
+    xp = player.get("xp", 0) if player else 0
+    level = config.get_rank_level(xp)
+    stats = {
+        "level": level,
+        "damage": level * LEVEL_STAT_STEP["damage"],
+        "crit": level * LEVEL_STAT_STEP["crit"],
+        "earning": level * LEVEL_STAT_STEP["earning"],
+    }
+    equipped = get_equipped(player)
+    for mid in equipped.values():
+        stat, val = get_module_bonus(mid)
+        if stat in stats:
+            stats[stat] += val
+    return stats
+
+
+def format_unit_stats_line(stats: dict[str, int]) -> str:
+    return (
+        f"⚔️ **+{stats['damage']}%** DMG • "
+        f"💥 **{stats['crit']}%** Crit • "
+        f"🔩 **+{stats['earning']}%** Earning"
+    )
 
 
 def roll_chest_module(chest_key: str) -> str:
@@ -540,9 +603,10 @@ def build_avatar_embed(
     for slot in ("left", "right", "leg"):
         mid = equipped[slot]
         mod = MODULES[mid]
-        rmeta = RARITY_META[mod["rarity"]]
+        bonus = format_module_bonus(mid)
+        bonus_txt = f" `({bonus})`" if bonus != "No bonus" else ""
         slot_lines.append(
-            f"**{SLOT_LABELS[slot]}:** {rarity_emoji(mod['rarity'])} {mod['name']} `[{rmeta['tag']}]`"
+            f"**{SLOT_LABELS[slot]}:** {rarity_emoji(mod['rarity'])} {mod['name']}{bonus_txt}"
         )
 
     b_info = BODY_COLORS[colors["body"]]
@@ -551,10 +615,11 @@ def build_avatar_embed(
         f"**Paint:** {b_info['emoji']} {b_info['name']} • "
         f"{e_info['emoji']} {e_info['name']}"
     )
+    stats_line = f"**Unit Stats:** {format_unit_stats_line(get_player_combat_stats(player))}"
 
     embed = discord.Embed(
         title=f"🤖 {target.display_name}'s Unit",
-        description=f"**Clearance:** `{rank_title}`\n\n" + "\n".join(slot_lines) + f"\n{paint_line}",
+        description=f"**Clearance:** `{rank_title}`\n\n" + "\n".join(slot_lines) + f"\n{paint_line}\n\n{stats_line}",
         color=RARITY_META[best_rarity]["color"],
     )
     embed.set_image(url=img_url)
@@ -633,9 +698,10 @@ def build_garage_embed(
     for slot in ("left", "right", "leg"):
         mid = equipped[slot]
         mod = MODULES[mid]
-        rmeta = RARITY_META[mod["rarity"]]
+        bonus = format_module_bonus(mid)
+        bonus_txt = f" `({bonus})`" if bonus != "No bonus" else ""
         slot_lines.append(
-            f"**{SLOT_LABELS[slot]}:** {rarity_emoji(mod['rarity'])} {mod['name']} `[{rmeta['tag']}]`"
+            f"**{SLOT_LABELS[slot]}:** {rarity_emoji(mod['rarity'])} {mod['name']}{bonus_txt}"
         )
 
     b_info = BODY_COLORS[eq_colors["body"]]
@@ -643,12 +709,14 @@ def build_garage_embed(
     slot_lines.append(
         f"**Paint:** {b_info['emoji']} {b_info['name']} • {e_info['emoji']} {e_info['name']}"
     )
+    stats_line = f"**Unit Stats:** {format_unit_stats_line(get_player_combat_stats(player))}"
 
     embed = discord.Embed(
         title=f"🔧 Unit Garage — {user.display_name}",
         description=(
             "Select unlocked modules below, or switch to **Paint Shop** to customize colors.\n\n"
             + "\n".join(slot_lines)
+            + f"\n\n{stats_line}"
         ),
         color=RARITY_META[best_rarity]["color"],
     )
@@ -819,11 +887,13 @@ class ChestView(discord.ui.View):
 
             new_avail = get_money(player)
             drop_title = "🔁 DUPLICATE MODULE" if is_dup else "🆕 NEW MODULE"
+            bonus = format_module_bonus(dropped_id)
             embed = discord.Embed(
                 title=drop_title,
                 description=(
                     f"{rarity_emoji(mod['rarity'])} **{rmeta['tag']} MODULE:** {mod['name']}\n"
-                    f"**Slot:** {SLOT_LABELS[mod['slot']]}\n\n"
+                    f"**Slot:** {SLOT_LABELS[mod['slot']]}\n"
+                    f"**Bonus:** `{bonus}`\n\n"
                     f"**Remaining Scraps:** {config.fmt_money(new_avail)}"
                 ),
                 color=rmeta["color"],
@@ -917,11 +987,13 @@ class GarageView(discord.ui.View):
             for mid in slot_mods:
                 mod = MODULES[mid]
                 rmeta = RARITY_META[mod["rarity"]]
+                bonus = format_module_bonus(mid)
+                desc = f"{rmeta['label']} • {bonus}" if bonus != "No bonus" else rmeta["label"]
                 options.append(
                     discord.SelectOption(
                         label=mod["name"],
                         value=mid,
-                        description=rmeta["label"],
+                        description=desc,
                         emoji=discord.PartialEmoji.from_str(rarity_emoji(mod["rarity"])),
                         default=(equipped[slot] == mid),
                     )

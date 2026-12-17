@@ -5,6 +5,7 @@ import time
 import discord
 
 from casi import config
+from casi.avatar import get_player_combat_stats
 from casi.storage import (
     get_money,
     get_player,
@@ -194,7 +195,14 @@ class MobEncounter:
             speed_score = min(round(chars_per_min_words), 160)
 
             rank_in_round = len(self.round_hits) + 1
-            damage = max(15, round(18 + speed_score * 0.55))
+            base_damage = max(15, round(18 + speed_score * 0.55))
+
+            combat_data = load_combat_data()
+            pstats = get_player_combat_stats(combat_data.get(str(uid)))
+            damage = round(base_damage * (1.0 + pstats["damage"] / 100.0))
+            is_crit = random.random() < (pstats["crit"] / 100.0)
+            if is_crit:
+                damage = round(damage * 1.5)
 
             self.hp = max(0, self.hp - damage)
             if self.hp <= 0:
@@ -222,6 +230,7 @@ class MobEncounter:
                     "rank": rank_in_round,
                     "elapsed": elapsed,
                     "damage": damage,
+                    "crit": is_crit,
                 }
             )
 
@@ -364,9 +373,10 @@ class MobEncounter:
         for hit in self.round_hits[:3]:
             tag = {1: "1ST", 2: "2ND", 3: "3RD"}[hit["rank"]]
             c = rank_colors[hit["rank"]]
+            crit_tag = " \u001b[1;33mCRIT!\u001b[0m" if hit.get("crit") else ""
             lines.append(
                 f"{c}[{tag}]\u001b[0m {hit['name']}  "
-                f"\u001b[1;32m-{hit['damage']} HP\u001b[0m  "
+                f"\u001b[1;32m-{hit['damage']} HP\u001b[0m{crit_tag}  "
                 f"\u001b[0;37m({hit['elapsed']:.2f}s)\u001b[0m"
             )
         extra = len(self.round_hits) - 3
@@ -602,10 +612,13 @@ class MobEncounter:
             if is_last_hitter:
                 raw_xp += last_hit_xp
 
-            final_xp = raw_xp
+            pstats = get_player_combat_stats(player)
+            earn_mult = 1.0 + pstats["earning"] / 100.0
+            final_xp = round(raw_xp * earn_mult)
 
-            # Scrap: base for everyone, more for the top 3 damage dealers
-            earned_money = base_money + (top3_money_table[dmg_rank - 1] if dmg_rank else 0)
+            # Scrap: base for everyone, more for the top 3 damage dealers, scaled by Earning stat
+            raw_money = base_money + (top3_money_table[dmg_rank - 1] if dmg_rank else 0)
+            earned_money = round(raw_money * earn_mult)
             player["money"] = get_money(player) + earned_money
 
             player["xp"] += final_xp

@@ -8,9 +8,11 @@ from casi.avatar import (
     MODULES,
     ChestView,
     build_chest_menu_embed,
+    format_unit_stats_line,
     get_equipped,
     get_equipped_colors,
     get_owned_modules,
+    get_player_combat_stats,
     render_avatar_file,
 )
 from casi.rankings import ranked_players, threats_vanquished, total_threats
@@ -173,7 +175,8 @@ def build_stats_embed(
         value=(
             f"{config.CURRENCY_EMOJI} **{config.CURRENCY_NAME}:** {money:,}\n"
             f"📦 **Modules Unlocked:** {owned_count}/{len(MODULES)}\n"
-            f"🗂️ **Threats Vanquished:** {threats_vanquished(p)}/{total_threats()}"
+            f"🗂️ **Threats Vanquished:** {threats_vanquished(p)}/{total_threats()}\n"
+            f"⚡ **Unit Stats:** {format_unit_stats_line(get_player_combat_stats(p))}"
         ),
         inline=False,
     )
