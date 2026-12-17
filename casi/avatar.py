@@ -1,10 +1,11 @@
+import asyncio
 import colorsys
 from io import BytesIO
 import os
 import random
 
 import discord
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from casi import config
 from casi.emojis import rarity_emoji
@@ -326,6 +327,200 @@ def render_avatar_file(
 
 
 # ==========================================
+# CS:GO-STYLE CHEST ROULETTE ANIMATION
+# ==========================================
+ROULETTE_W = 440
+ROULETTE_H = 148
+ROULETTE_CARD_W = 92
+ROULETTE_CARD_H = 112
+ROULETTE_CARD_GAP = 8
+ROULETTE_PITCH = ROULETTE_CARD_W + ROULETTE_CARD_GAP
+ROULETTE_TRACK_TOP = 18
+
+ROULETTE_RARITY_PALETTE = {
+    "common": {
+        "bg": (48, 54, 66),
+        "bg_top": (62, 70, 86),
+        "border": (112, 124, 145),
+        "highlight": (222, 232, 248),
+        "strip": (158, 170, 190),
+    },
+    "rare": {
+        "bg": (18, 54, 72),
+        "bg_top": (26, 78, 102),
+        "border": (48, 168, 176),
+        "highlight": (150, 250, 244),
+        "strip": (56, 218, 206),
+    },
+    "epic": {
+        "bg": (48, 22, 78),
+        "bg_top": (72, 34, 114),
+        "border": (148, 72, 224),
+        "highlight": (232, 180, 255),
+        "strip": (186, 104, 255),
+    },
+    "legendary": {
+        "bg": (78, 54, 14),
+        "bg_top": (116, 82, 22),
+        "border": (232, 176, 38),
+        "highlight": (255, 245, 165),
+        "strip": (255, 215, 64),
+    },
+}
+
+
+def _load_roulette_font(size: int) -> ImageFont.ImageFont:
+    for path in (
+        "/usr/share/fonts/google-carlito-fonts/Carlito-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+    ):
+        if os.path.isfile(path):
+            return ImageFont.truetype(path, size)
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _render_roulette_card(
+    mid: str,
+    font_label: ImageFont.ImageFont,
+    highlight: bool = False,
+) -> Image.Image:
+    mod = MODULES[mid]
+    rc = ROULETTE_RARITY_PALETTE.get(mod["rarity"], ROULETTE_RARITY_PALETTE["common"])
+    card = Image.new("RGBA", (ROULETTE_CARD_W, ROULETTE_CARD_H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(card)
+
+    d.rounded_rectangle([0, 0, ROULETTE_CARD_W - 1, ROULETTE_CARD_H - 1], radius=6, fill=rc["bg"])
+    d.rounded_rectangle([2, 2, ROULETTE_CARD_W - 3, ROULETTE_CARD_H - 28], radius=4, fill=rc["bg_top"])
+    bcol = rc["highlight"] if highlight else rc["border"]
+    d.rounded_rectangle(
+        [0, 0, ROULETTE_CARD_W - 1, ROULETTE_CARD_H - 1],
+        radius=6,
+        outline=bcol,
+        width=2 if highlight else 1,
+    )
+    d.rectangle([2, ROULETTE_CARD_H - 8, ROULETTE_CARD_W - 3, ROULETTE_CARD_H - 2], fill=rc["strip"])
+
+    sprite_path = os.path.join(MODULES_DIR, f"{mid}.png")
+    if os.path.isfile(sprite_path):
+        sprite = Image.open(sprite_path).convert("RGBA")
+        bbox = sprite.getbbox()
+        if bbox:
+            sprite = sprite.crop(bbox)
+        sw, sh = sprite.size
+        scale = max(1, min(3, min(68 // max(1, sw), 68 // max(1, sh))))
+        icon = sprite.resize((sw * scale, sh * scale), Image.Resampling.NEAREST)
+        ix = (ROULETTE_CARD_W - icon.width) // 2
+        iy = (ROULETTE_CARD_H - 26 - icon.height) // 2 + 2
+        card.alpha_composite(icon, (ix, iy))
+
+    name = mod["name"]
+    while d.textlength(name, font=font_label) > ROULETTE_CARD_W - 10 and len(name) > 4:
+        name = name[:-2].rstrip() + "."
+    tw = d.textlength(name, font=font_label)
+    d.text(((ROULETTE_CARD_W - tw) / 2, ROULETTE_CARD_H - 22), name, fill=(242, 245, 250), font=font_label)
+    return card
+
+
+def render_chest_animation_file(
+    chest_key: str,
+    dropped_id: str,
+) -> tuple[discord.File, str, float]:
+    """Render an animated CS:GO-style horizontal case roulette GIF landing on dropped_id."""
+    cfg = CHEST_TYPES[chest_key]
+    font_label = _load_roulette_font(11)
+    font_header = _load_roulette_font(10)
+
+    total_cards = 36
+    win_idx = 30
+    strip_ids = [roll_chest_module(chest_key) for _ in range(total_cards)]
+    strip_ids[win_idx] = dropped_id
+
+    card_cache = {mid: _render_roulette_card(mid, font_label, highlight=False) for mid in set(strip_ids)}
+    strip = Image.new("RGBA", (total_cards * ROULETTE_PITCH, ROULETTE_CARD_H), (0, 0, 0, 0))
+    for i, mid in enumerate(strip_ids):
+        strip.alpha_composite(card_cache[mid], (i * ROULETTE_PITCH, 0))
+
+    # Static metallic case frame + bright gold center needle overlay
+    frame_overlay = Image.new("RGBA", (ROULETTE_W, ROULETTE_H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(frame_overlay)
+    od.rectangle([0, 0, ROULETTE_W - 1, ROULETTE_TRACK_TOP - 1], fill=(20, 22, 28, 255))
+    od.rectangle([0, ROULETTE_TRACK_TOP + ROULETTE_CARD_H, ROULETTE_W - 1, ROULETTE_H - 1], fill=(20, 22, 28, 255))
+    for i in range(18):
+        alpha = int(210 * (1 - i / 18.0))
+        od.line([(i, ROULETTE_TRACK_TOP), (i, ROULETTE_TRACK_TOP + ROULETTE_CARD_H - 1)], fill=(16, 18, 23, alpha))
+        od.line(
+            [(ROULETTE_W - 1 - i, ROULETTE_TRACK_TOP), (ROULETTE_W - 1 - i, ROULETTE_TRACK_TOP + ROULETTE_CARD_H - 1)],
+            fill=(16, 18, 23, alpha),
+        )
+    od.rectangle([0, 0, ROULETTE_W - 1, ROULETTE_H - 1], outline=(62, 68, 82, 255), width=2)
+    od.line([(0, ROULETTE_TRACK_TOP - 1), (ROULETTE_W - 1, ROULETTE_TRACK_TOP - 1)], fill=(50, 56, 68, 255))
+    od.line(
+        [(0, ROULETTE_TRACK_TOP + ROULETTE_CARD_H), (ROULETTE_W - 1, ROULETTE_TRACK_TOP + ROULETTE_CARD_H)],
+        fill=(50, 56, 68, 255),
+    )
+    od.text((12, 3), f"{cfg['name'].upper()} // DECRYPTING DROP...", fill=(175, 185, 202, 255), font=font_header)
+
+    cx = ROULETTE_W // 2
+    od.line([(cx, 12), (cx, ROULETTE_H - 13)], fill=(255, 214, 56, 235), width=2)
+    od.polygon([(cx - 7, 4), (cx + 7, 4), (cx, 14)], fill=(255, 214, 56, 255))
+    od.polygon([(cx - 7, ROULETTE_H - 5), (cx + 7, ROULETTE_H - 5), (cx, ROULETTE_H - 15)], fill=(255, 214, 56, 255))
+
+    start_x = 2 * ROULETTE_PITCH + ROULETTE_CARD_W // 2
+    jitter = random.randint(-14, 14)
+    end_x = win_idx * ROULETTE_PITCH + ROULETTE_CARD_W // 2 + jitter
+
+    num_move_frames = 42
+    frames: list[Image.Image] = []
+    durations: list[int] = []
+    prev_center = None
+
+    def _compose_frame(source_strip: Image.Image, center_x: int) -> Image.Image:
+        canvas = Image.new("RGBA", (ROULETTE_W, ROULETTE_H), (22, 25, 32, 255))
+        left = center_x - cx
+        canvas.alpha_composite(source_strip.crop((left, 0, left + ROULETTE_W, ROULETTE_CARD_H)), (0, ROULETTE_TRACK_TOP))
+        canvas.alpha_composite(frame_overlay)
+        return canvas.convert("P", palette=Image.Palette.ADAPTIVE, colors=128)
+
+    for f in range(num_move_frames):
+        t = f / (num_move_frames - 1)
+        ease = 1.0 - (1.0 - t) ** 3.6
+        cur_center = round(start_x + (end_x - start_x) * ease)
+        dur = 45 + int(55 * (t ** 2))
+        if cur_center == prev_center and frames:
+            durations[-1] += dur
+            continue
+        prev_center = cur_center
+        frames.append(_compose_frame(strip, cur_center))
+        durations.append(dur)
+
+    # Hold highlighted winning card under the center needle before reveal
+    win_strip = strip.copy()
+    win_strip.alpha_composite(_render_roulette_card(dropped_id, font_label, highlight=True), (win_idx * ROULETTE_PITCH, 0))
+    frames.append(_compose_frame(win_strip, end_x))
+    durations.append(1300)
+
+    buf = BytesIO()
+    frames[0].save(
+        buf,
+        format="GIF",
+        save_all=True,
+        append_images=frames[1:],
+        duration=durations,
+        loop=1,
+        optimize=True,
+    )
+    buf.seek(0)
+    total_seconds = sum(durations) / 1000.0
+    filename = f"case_{chest_key}_{dropped_id}_{random.randint(1000, 9999)}.gif"
+    return discord.File(buf, filename=filename), f"attachment://{filename}", total_seconds
+
+
+# ==========================================
 # EMBED BUILDERS
 # ==========================================
 def build_avatar_embed(
@@ -483,7 +678,20 @@ class ChestView(discord.ui.View):
         self.user_id = user_id
         self.user_name = user_name
         self.last_dropped_id = last_dropped_id
+        self.rolling = False
         self._rebuild_buttons()
+
+    def _set_rolling_buttons(self, chest_key: str):
+        """Temporarily disable chest controls while the roulette animation plays."""
+        self.clear_items()
+        cfg = CHEST_TYPES[chest_key]
+        btn = discord.ui.Button(
+            label=f"Opening {cfg['name']}...",
+            style=discord.ButtonStyle.secondary,
+            disabled=True,
+            row=0,
+        )
+        self.add_item(btn)
 
     def _rebuild_buttons(self):
         self.clear_items()
@@ -553,6 +761,12 @@ class ChestView(discord.ui.View):
             self.add_item(equip_btn)
 
     async def _handle_open(self, interaction: discord.Interaction, chest_key: str):
+        if self.rolling:
+            await interaction.response.send_message(
+                "Already opening a chest — wait for the roll to finish!", ephemeral=True
+            )
+            return
+
         cfg = CHEST_TYPES[chest_key]
         data = load_combat_data()
         player = get_player(data, self.user_id, self.user_name)
@@ -565,59 +779,89 @@ class ChestView(discord.ui.View):
             )
             return
 
-        inv = get_module_inventory(player)
+        self.rolling = True
+        try:
+            inv = get_module_inventory(player)
 
-        player["money"] = avail - cfg["cost"]
-        dropped_id = roll_chest_module(chest_key)
-        is_dup = dropped_id in inv
-        mod = MODULES[dropped_id]
-        rmeta = RARITY_META[mod["rarity"]]
+            player["money"] = avail - cfg["cost"]
+            dropped_id = roll_chest_module(chest_key)
+            is_dup = dropped_id in inv
+            mod = MODULES[dropped_id]
+            rmeta = RARITY_META[mod["rarity"]]
 
-        inv[dropped_id] = inv.get(dropped_id, 0) + 1
-        player["module_inventory"] = inv
-        player["owned_modules"] = list(inv.keys())
-        self.last_dropped_id = dropped_id
+            inv[dropped_id] = inv.get(dropped_id, 0) + 1
+            player["module_inventory"] = inv
+            player["owned_modules"] = list(inv.keys())
+            self.last_dropped_id = dropped_id
 
-        if is_dup:
-            status_line = f"📦 **Duplicate!** Stored in your inventory (you now own **x{inv[dropped_id]}**)."
-        else:
-            status_line = "🆕 **NEW MODULE UNLOCKED!** Click below to equip it right away."
-            # Local import: casi.rankings imports this module
-            from casi.rankings import record_new_module
-            record_new_module(player)
+            if is_dup:
+                status_line = f"📦 **Duplicate!** Stored in your inventory (you now own **x{inv[dropped_id]}**)."
+            else:
+                status_line = "🆕 **NEW MODULE UNLOCKED!** Click below to equip it right away."
+                # Local import: casi.rankings imports this module
+                from casi.rankings import record_new_module
+                record_new_module(player)
 
-        save_combat_data(data)
+            save_combat_data(data)
 
-        # Preview the player's robot (with their paint colors) wearing the dropped module!
-        preview_eq = get_equipped(player)
-        preview_eq[mod["slot"]] = dropped_id
-        colors = get_equipped_colors(player)
-        preview_file, preview_url = render_avatar_file(preview_eq, colors, prefix="drop")
+            # 1. Play CS:GO-style horizontal roulette animation before revealing the drop
+            gif_file, gif_url, anim_seconds = await asyncio.to_thread(
+                render_chest_animation_file, chest_key, dropped_id
+            )
+            rolling_embed = discord.Embed(
+                title=f"📦 Opening {cfg['name']}...",
+                description=(
+                    f"Decrypting module drop (`-{cfg['cost']} {config.CURRENCY_NAME}`)...\n"
+                    "Watch the center line!"
+                ),
+                color=discord.Color.dark_grey(),
+            )
+            rolling_embed.set_image(url=gif_url)
+            rolling_embed.set_footer(text="Albetri Supply Roulette")
 
-        new_avail = get_money(player)
-        embed = discord.Embed(
-            title=f"{rmeta['tag']} DROP — {mod['name']}!",
-            description=(
-                f"{rarity_emoji(mod['rarity'])} **{rmeta['label']}** module\n"
-                f"**Slot:** {SLOT_LABELS[mod['slot']]}\n"
-                f"{status_line}\n\n"
-                f"**{config.CURRENCY_NAME}:** {config.fmt_money(new_avail)} • "
-                f"**Collection:** `{len(inv)}/{len(MODULES)}`"
-            ),
-            color=rmeta["color"],
-        )
-        embed.set_image(url=preview_url)
-        embed.set_footer(text=f"Opened {cfg['name']} • Use /garage to mix & match or /avatar to flex")
+            self._set_rolling_buttons(chest_key)
+            await interaction.response.edit_message(
+                embed=rolling_embed, attachments=[gif_file], view=self
+            )
 
-        self._rebuild_buttons()
-        await interaction.response.edit_message(
-            embed=embed, attachments=[preview_file], view=self
-        )
+            # Wait for the animation to decelerate and lock on the center needle
+            await asyncio.sleep(max(3.6, anim_seconds + 0.35))
 
-        # A new module can change who leads the Modules leaderboard
-        if not is_dup and interaction.guild:
-            from casi.rankings import sync_server_titles
-            await sync_server_titles(interaction.guild)
+            # 2. Reveal the winning drop on the player's painted robot preview
+            preview_eq = get_equipped(player)
+            preview_eq[mod["slot"]] = dropped_id
+            colors = get_equipped_colors(player)
+            preview_file, preview_url = render_avatar_file(preview_eq, colors, prefix="drop")
+
+            new_avail = get_money(player)
+            embed = discord.Embed(
+                title=f"{rmeta['tag']} DROP — {mod['name']}!",
+                description=(
+                    f"{rarity_emoji(mod['rarity'])} **{rmeta['label']}** module\n"
+                    f"**Slot:** {SLOT_LABELS[mod['slot']]}\n"
+                    f"{status_line}\n\n"
+                    f"**{config.CURRENCY_NAME}:** {config.fmt_money(new_avail)} • "
+                    f"**Collection:** `{len(inv)}/{len(MODULES)}`"
+                ),
+                color=rmeta["color"],
+            )
+            embed.set_image(url=preview_url)
+            embed.set_footer(text=f"Opened {cfg['name']} • Use /garage to mix & match or /avatar to flex")
+
+            self._rebuild_buttons()
+            try:
+                await interaction.edit_original_response(
+                    embed=embed, attachments=[preview_file], view=self
+                )
+            except discord.HTTPException:
+                pass
+
+            # A new module can change who leads the Modules leaderboard
+            if not is_dup and interaction.guild:
+                from casi.rankings import sync_server_titles
+                await sync_server_titles(interaction.guild)
+        finally:
+            self.rolling = False
 
 
 class GarageView(discord.ui.View):
