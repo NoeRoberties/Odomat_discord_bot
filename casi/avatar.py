@@ -401,33 +401,33 @@ ROULETTE_PITCH = ROULETTE_CARD_W + ROULETTE_CARD_GAP
 ROULETTE_TRACK_TOP = 18
 
 ROULETTE_RARITY_PALETTE = {
-    "common": {
-        "bg": (48, 54, 66),
-        "bg_top": (62, 70, 86),
-        "border": (112, 124, 145),
-        "highlight": (222, 232, 248),
-        "strip": (158, 170, 190),
+    "common": {  # tier_c (Green)
+        "bg": (22, 62, 34),
+        "bg_top": (32, 92, 50),
+        "border": (56, 178, 92),
+        "highlight": (175, 255, 195),
+        "strip": (62, 214, 108),
     },
-    "rare": {
-        "bg": (18, 54, 72),
-        "bg_top": (26, 78, 102),
-        "border": (48, 168, 176),
-        "highlight": (150, 250, 244),
-        "strip": (56, 218, 206),
+    "rare": {  # tier_b (Blue)
+        "bg": (20, 46, 86),
+        "bg_top": (30, 68, 126),
+        "border": (58, 136, 232),
+        "highlight": (175, 222, 255),
+        "strip": (68, 158, 255),
     },
-    "epic": {
+    "epic": {  # tier_a (Purple)
         "bg": (48, 22, 78),
         "bg_top": (72, 34, 114),
         "border": (148, 72, 224),
         "highlight": (232, 180, 255),
         "strip": (186, 104, 255),
     },
-    "legendary": {
-        "bg": (78, 54, 14),
-        "bg_top": (116, 82, 22),
-        "border": (232, 176, 38),
-        "highlight": (255, 245, 165),
-        "strip": (255, 215, 64),
+    "legendary": {  # tier_s (Orange)
+        "bg": (84, 42, 12),
+        "bg_top": (124, 62, 18),
+        "border": (238, 132, 34),
+        "highlight": (255, 218, 145),
+        "strip": (255, 148, 42),
     },
 }
 
