@@ -136,7 +136,7 @@ THREAT_TIERS = {
         "label": "B-TIER",
         "weight": 32,
         "color": discord.Color.blue(),
-        "max_rounds": 12,
+        "max_rounds": 15,
         "words": [
             "black sand", "override", "purge core", "sandstorm", "automaton",
             "overload", "firewall", "outer wall", "data vault", "power cell",
@@ -149,7 +149,7 @@ THREAT_TIERS = {
         "mobs": {
             "stalker": {
                 "name": "DUNE STALKER",
-                "hp": 380,
+                "hp": 475,
                 "consolation_xp": 6,
                 "top3_damage_xp": (20, 12, 6),
                 "last_hit_xp": 14,
@@ -158,7 +158,7 @@ THREAT_TIERS = {
             },
             "dust_reaver": {
                 "name": "DUST REAVER",
-                "hp": 360,
+                "hp": 430,
                 "consolation_xp": 6,
                 "top3_damage_xp": (19, 11, 6),
                 "last_hit_xp": 13,
@@ -167,7 +167,7 @@ THREAT_TIERS = {
             },
             "glass_viper": {
                 "name": "GLASS VIPER",
-                "hp": 400,
+                "hp": 460,
                 "consolation_xp": 7,
                 "top3_damage_xp": (21, 13, 7),
                 "last_hit_xp": 15,
@@ -176,7 +176,7 @@ THREAT_TIERS = {
             },
             "ironback_hauler": {
                 "name": "IRONBACK HAULER",
-                "hp": 430,
+                "hp": 500,
                 "consolation_xp": 7,
                 "top3_damage_xp": (23, 14, 7),
                 "last_hit_xp": 16,
@@ -189,7 +189,7 @@ THREAT_TIERS = {
         "label": "A-TIER",
         "weight": 15,
         "color": discord.Color.purple(),
-        "max_rounds": 15,
+        "max_rounds": 20,
         "words": [
             "terminate protocol", "breach outer wall", "critical overload",
             "albetri mainframe", "black sand anomaly", "emergency shutdown",
@@ -202,7 +202,7 @@ THREAT_TIERS = {
         "mobs": {
             "siege": {
                 "name": "CORRUPTED SIEGE CORE",
-                "hp": 600,
+                "hp": 670,
                 "consolation_xp": 10,
                 "top3_damage_xp": (35, 22, 12),
                 "last_hit_xp": 25,
@@ -211,7 +211,7 @@ THREAT_TIERS = {
             },
             "storm_harbinger": {
                 "name": "STORM HARBINGER",
-                "hp": 650,
+                "hp": 720,
                 "consolation_xp": 11,
                 "top3_damage_xp": (38, 24, 13),
                 "last_hit_xp": 27,
@@ -220,7 +220,7 @@ THREAT_TIERS = {
             },
             "sand_colossus": {
                 "name": "BLACK SAND COLOSSUS",
-                "hp": 700,
+                "hp": 750,
                 "consolation_xp": 12,
                 "top3_damage_xp": (40, 25, 14),
                 "last_hit_xp": 28,
@@ -233,7 +233,7 @@ THREAT_TIERS = {
         "label": "S-TIER",
         "weight": 5,
         "color": discord.Color.orange(),
-        "max_rounds": 18,
+        "max_rounds": 25,
         "words": [
             "initiate core meltdown", "black sand storm surge",
             "orbital strike incoming", "reactor containment breach",
@@ -247,7 +247,7 @@ THREAT_TIERS = {
         "mobs": {
             "mainframe_warden": {
                 "name": "MAINFRAME WARDEN",
-                "hp": 950,
+                "hp": 1100,
                 "consolation_xp": 16,
                 "top3_damage_xp": (55, 35, 20),
                 "last_hit_xp": 40,
@@ -256,7 +256,7 @@ THREAT_TIERS = {
             },
             "dune_leviathan": {
                 "name": "ABYSSAL DUNE LEVIATHAN",
-                "hp": 1050,
+                "hp": 1250,
                 "consolation_xp": 18,
                 "top3_damage_xp": (60, 38, 22),
                 "last_hit_xp": 45,
@@ -269,7 +269,7 @@ THREAT_TIERS = {
         "label": "GOD-TIER",
         "weight": 1,
         "color": discord.Color.red(),
-        "max_rounds": 20,
+        "max_rounds": 35,
         "words": [
             "the black sand devours albetri", "every core answers to one signal",
             "the outer wall has already fallen", "no operator survives the cascade",
@@ -280,7 +280,7 @@ THREAT_TIERS = {
         "mobs": {
             "sand_sovereign": {
                 "name": "THE SAND SOVEREIGN",
-                "hp": 1500,
+                "hp": 2000,
                 "consolation_xp": 30,
                 "top3_damage_xp": (100, 65, 40),
                 "last_hit_xp": 75,
