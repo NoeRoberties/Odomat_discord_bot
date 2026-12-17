@@ -64,8 +64,6 @@ def ranked_players(data: dict, board: str) -> list[tuple[str, dict, int]]:
 async def sync_server_titles(guild: discord.Guild):
     """Gives each board's role to its current #1 only, and records their badge."""
     data = load_combat_data()
-    if not data:
-        return
 
     async def assign_unique_role(role_id: int | None, winner_uid: str | None, badge_key: str):
         if not role_id:
@@ -75,7 +73,7 @@ async def sync_server_titles(guild: discord.Guild):
             return
         winner_int = int(winner_uid) if winner_uid else None
 
-        for member in role.members:
+        for member in list(role.members):
             if member.id != winner_int:
                 try:
                     await member.remove_roles(role, reason="CASI title transferred")

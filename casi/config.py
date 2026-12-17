@@ -20,12 +20,13 @@ WELCOME_CHANNEL_ID = get_env_int("WELCOME_CHANNEL_ID")
 PUZZLE_CHANNEL_ID = get_env_int("PUZZLE_CHANNEL_ID")
 
 # Live #1 roles, one per leaderboard (ROLE_ALLTIME_APEX is the old name of ROLE_TOP_XP)
-ROLE_TOP_XP = get_env_int("ROLE_TOP_XP")
+ROLE_TOP_XP = get_env_int("ROLE_TOP_XP", "ROLE_ALLTIME_APEX")
 ROLE_TOP_MODULES = get_env_int("ROLE_TOP_MODULES", "ROLE_TOP_MODULE")
-ROLE_TOP_THREATS = get_env_int("ROLE_TOP_THREATS")
+ROLE_TOP_THREATS = get_env_int("ROLE_TOP_THREATS", "ROLE_TOP_THREAT")
 
-# Opt-in combat ping role
+# Opt-in combat ping role & auto-assigned join role
 THREAT_ALERTS_ROLE_ID = get_env_int("THREAT_ALERTS")
+DEFAULT_ROLE_ID = get_env_int("DEFAULT_ROLE", "DEFAULT_ROLE_ID")
 
 DATA_FILE = os.path.join(BASE_DIR, "combat_data.json")
 LAST_FIGHT_FILE = os.path.join(BASE_DIR, "last_fight_msgs.json")

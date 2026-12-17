@@ -10,6 +10,7 @@ from casi.avatar import (
     build_chest_menu_embed,
     build_garage_embed,
 )
+from casi.rankings import sync_server_titles
 from casi.storage import load_combat_data
 from casi.ui import (
     LeaderboardView,
@@ -26,6 +27,14 @@ def register_commands(bot):
     # ==========================================
     @bot.event
     async def on_member_join(member: discord.Member):
+        if config.DEFAULT_ROLE_ID and not member.bot:
+            role = member.guild.get_role(config.DEFAULT_ROLE_ID)
+            if role and role not in member.roles:
+                try:
+                    await member.add_roles(role, reason="Default join role")
+                except (discord.Forbidden, discord.HTTPException) as e:
+                    print(f"[JOIN ROLE] Could not assign default role to {member}: {e}")
+
         if not config.WELCOME_CHANNEL_ID:
             return
         channel = member.guild.get_channel(config.WELCOME_CHANNEL_ID)
@@ -146,6 +155,8 @@ def register_commands(bot):
         mode = scope.value if scope else "xp"
         embed = build_leaderboard_embed(mode, load_combat_data())
         await interaction.response.send_message(embed=embed, view=LeaderboardView(mode))
+        if interaction.guild:
+            await sync_server_titles(interaction.guild)
 
     @bot.tree.command(
         name="stats",
