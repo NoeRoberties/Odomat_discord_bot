@@ -32,8 +32,8 @@ DATA_FILE = os.path.join(BASE_DIR, "combat_data.json")
 LAST_FIGHT_FILE = os.path.join(BASE_DIR, "last_fight_msgs.json")
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 
-SPAWN_MIN_SECONDS = 5 * 60       # 5 minutes
-SPAWN_MAX_SECONDS = 10 * 60      # 10 minutes
+SPAWN_MIN_SECONDS = 2 * 60       # 2 minutes
+SPAWN_MAX_SECONDS = 5 * 60       # 5 minutes
 REGISTRATION_SECONDS = 20        # Time players have to click Join Fight
 TURN_TRANSITION_DELAY = 0.6      # Brief breath between early-finished prompts
 AFK_DROP_MISSES = 2              # Drop non-responding unit from wait list after 2 missed prompts
