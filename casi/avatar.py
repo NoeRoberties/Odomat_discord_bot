@@ -77,13 +77,13 @@ RARITY_META = {
         "label": "Common",
         "tag": "COMMON",
         "order": 1,
-        "color": discord.Color.light_grey(),
+        "color": discord.Color.green(),
     },
     "rare": {
         "label": "Rare",
         "tag": "RARE",
         "order": 2,
-        "color": discord.Color.teal(),
+        "color": discord.Color.blue(),
     },
     "epic": {
         "label": "Epic",
@@ -95,7 +95,7 @@ RARITY_META = {
         "label": "Legendary",
         "tag": "LEGENDARY",
         "order": 4,
-        "color": discord.Color.gold(),
+        "color": discord.Color.orange(),
     },
 }
 
@@ -782,10 +782,7 @@ class ChestView(discord.ui.View):
             player["owned_modules"] = list(inv.keys())
             self.last_dropped_id = dropped_id
 
-            if is_dup:
-                status_line = f"{chest_emoji(chest_key)} **Duplicate!** Stored in your inventory (you now own **x{inv[dropped_id]}**)."
-            else:
-                status_line = "🆕 **NEW MODULE UNLOCKED!** Click below to equip it right away."
+            if not is_dup:
                 # Local import: casi.rankings imports this module
                 from casi.rankings import record_new_module
                 record_new_module(player)
@@ -821,14 +818,13 @@ class ChestView(discord.ui.View):
             preview_file, preview_url = render_avatar_file(preview_eq, colors, prefix="drop")
 
             new_avail = get_money(player)
+            drop_title = "🔁 DUPLICATE MODULE" if is_dup else "🆕 NEW MODULE"
             embed = discord.Embed(
-                title=f"{rmeta['tag']} DROP — {mod['name']}!",
+                title=drop_title,
                 description=(
-                    f"{rarity_emoji(mod['rarity'])} **{rmeta['label']}** module\n"
-                    f"**Slot:** {SLOT_LABELS[mod['slot']]}\n"
-                    f"{status_line}\n\n"
-                    f"**{config.CURRENCY_NAME}:** {config.fmt_money(new_avail)} • "
-                    f"**Collection:** `{len(inv)}/{len(MODULES)}`"
+                    f"{rarity_emoji(mod['rarity'])} **{rmeta['tag']} MODULE:** {mod['name']}\n"
+                    f"**Slot:** {SLOT_LABELS[mod['slot']]}\n\n"
+                    f"**Remaining Scraps:** {config.fmt_money(new_avail)}"
                 ),
                 color=rmeta["color"],
             )
