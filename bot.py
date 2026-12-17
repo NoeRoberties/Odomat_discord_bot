@@ -25,6 +25,8 @@ class GameBot(commands.Bot):
 
         self.active_encounter: MobEncounter | None = None
         self.encounter_lock = asyncio.Lock()
+        self.encounter_idle_event = asyncio.Event()
+        self.encounter_idle_event.set()
         self.spawner_task: asyncio.Task | None = None
         self.previous_fight_msg_ids: list[int] = load_last_fight_msg_ids()
 
@@ -91,6 +93,7 @@ class GameBot(commands.Bot):
 
             encounter = MobEncounter(channel, mob_key)
             self.active_encounter = encounter
+            self.encounter_idle_event.clear()
             self.previous_fight_msg_ids = encounter.encounter_msg_ids
 
         async def _runner():
@@ -101,6 +104,7 @@ class GameBot(commands.Bot):
             finally:
                 if self.active_encounter is encounter:
                     self.active_encounter = None
+                    self.encounter_idle_event.set()
 
         asyncio.create_task(_runner())
         return True, mob_key
@@ -108,8 +112,14 @@ class GameBot(commands.Bot):
     async def auto_spawn_loop(self):
         await self.wait_until_ready()
         while not self.is_closed():
+            # Wait for any active fight (auto or /spawn_mob) to end before starting the respawn timer
+            await self.encounter_idle_event.wait()
             wait_seconds = random.randint(config.SPAWN_MIN_SECONDS, config.SPAWN_MAX_SECONDS)
             await asyncio.sleep(wait_seconds)
+            if not self.encounter_idle_event.is_set() or (
+                self.active_encounter and self.active_encounter.active
+            ):
+                continue
             if not config.PUZZLE_CHANNEL_ID:
                 continue
             channel = self.get_channel(config.PUZZLE_CHANNEL_ID)
