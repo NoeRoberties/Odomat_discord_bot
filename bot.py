@@ -9,10 +9,6 @@ from casi.commands import register_commands
 from casi.emojis import load_app_emojis
 from casi.encounter import MobEncounter, pick_random_mob
 from casi.rankings import sync_server_titles
-from casi.storage import (
-    load_last_fight_msg_ids,
-    save_last_fight_msg_ids,
-)
 from casi.ui import PostFightView
 
 
@@ -28,26 +24,6 @@ class GameBot(commands.Bot):
         self.encounter_idle_event = asyncio.Event()
         self.encounter_idle_event.set()
         self.spawner_task: asyncio.Task | None = None
-        self.previous_fight_msg_ids: list[int] = load_last_fight_msg_ids()
-
-    @staticmethod
-    async def _clear_fight_messages(channel: discord.TextChannel, msg_ids: list[int]):
-        if not msg_ids:
-            return
-        unique_ids = list(dict.fromkeys(msg_ids))
-        for i in range(0, len(unique_ids), 100):
-            chunk = unique_ids[i : i + 100]
-            if len(chunk) >= 2:
-                try:
-                    await channel.delete_messages([discord.Object(id=mid) for mid in chunk])
-                    continue
-                except (discord.HTTPException, discord.Forbidden, AttributeError):
-                    pass
-            for mid in chunk:
-                try:
-                    await channel.get_partial_message(mid).delete()
-                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                    pass
 
     async def setup_hook(self):
         await load_app_emojis(self)
@@ -86,20 +62,12 @@ class GameBot(commands.Bot):
                     return False, f"Tier {tier_key} has no threats yet."
                 return False, "No threats are configured yet."
 
-            # Clear the entire previous fight right as a new threat spawns
-            old_ids = list(self.previous_fight_msg_ids)
-            self.previous_fight_msg_ids = []
-            save_last_fight_msg_ids([])
-
             encounter = MobEncounter(channel, mob_key)
             self.active_encounter = encounter
             self.encounter_idle_event.clear()
-            self.previous_fight_msg_ids = encounter.encounter_msg_ids
 
         async def _runner():
             try:
-                if old_ids:
-                    await self._clear_fight_messages(channel, old_ids)
                 await encounter.run(skip_countdown=skip_countdown, initiator=initiator)
             finally:
                 if self.active_encounter is encounter:

@@ -65,11 +65,13 @@ async def sync_server_titles(guild: discord.Guild):
     """Gives each board's role to its current #1 only, and records their badge."""
     data = load_combat_data()
 
-    async def assign_unique_role(role_id: int | None, winner_uid: str | None, badge_key: str):
+    async def assign_unique_role(board: str, role_id: int | None, winner_uid: str | None, badge_key: str):
         if not role_id:
+            print(f"[TITLE SYNC] Skipping '{board}': role ID is not set in .env.")
             return
         role = guild.get_role(role_id)
         if not role:
+            print(f"[TITLE SYNC] Skipping '{board}': role ID {role_id} not found in '{guild.name}'.")
             return
         winner_int = int(winner_uid) if winner_uid else None
 
@@ -82,22 +84,28 @@ async def sync_server_titles(guild: discord.Guild):
                         f"[TITLE SYNC] Missing permission to remove role '{role.name}' "
                         f"(move bot role above '{role.name}' in Server Settings -> Roles)."
                     )
+                except discord.HTTPException as e:
+                    print(f"[TITLE SYNC] HTTP error removing '{role.name}' from {member}: {e}")
 
         if winner_int:
             member = guild.get_member(winner_int)
             if member is None:
                 try:
                     member = await guild.fetch_member(winner_int)
-                except (discord.NotFound, discord.HTTPException):
+                except (discord.NotFound, discord.HTTPException) as e:
+                    print(f"[TITLE SYNC] Could not find #1 member {winner_int} for '{board}': {e}")
                     member = None
             if member and role not in member.roles:
                 try:
                     await member.add_roles(role, reason="CASI record achieved")
+                    print(f"[TITLE SYNC] Assigned '{role.name}' to {member.display_name} ({board} #1).")
                 except discord.Forbidden:
                     print(
                         f"[TITLE SYNC] Missing permission to assign role '{role.name}' "
                         f"(move bot role above '{role.name}' in Server Settings -> Roles)."
                     )
+                except discord.HTTPException as e:
+                    print(f"[TITLE SYNC] HTTP error assigning '{role.name}' to {member}: {e}")
             badges = data[winner_uid].setdefault("badges", [])
             if badge_key not in badges:
                 badges.append(badge_key)
@@ -110,6 +118,6 @@ async def sync_server_titles(guild: discord.Guild):
     for board, role_id in roles.items():
         ranked = ranked_players(data, board)
         winner = ranked[0][0] if ranked else None
-        await assign_unique_role(role_id, winner, BOARDS[board]["badge"])
+        await assign_unique_role(board, role_id, winner, BOARDS[board]["badge"])
     save_combat_data(data)
 

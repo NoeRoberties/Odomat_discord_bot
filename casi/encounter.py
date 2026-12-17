@@ -11,7 +11,6 @@ from casi.storage import (
     get_player,
     load_combat_data,
     save_combat_data,
-    save_last_fight_msg_ids,
 )
 from casi.rankings import record_threat_defeat, sync_server_titles
 from casi.ui import (
@@ -98,7 +97,6 @@ class MobEncounter:
         self.round_end_unix: int = 0
         self.round_hits: list[dict] = []
         self.round_submitted_ids: set[int] = set()
-        self.encounter_msg_ids: list[int] = []
         self.round_completed_early: bool = False
         self.last_turn_damage: int = 0
         self.paste_blocked_count: int = 0
@@ -110,11 +108,6 @@ class MobEncounter:
         self.last_hitter_id: int | None = None  # Player who landed the killing blow
         self.round_done_event = asyncio.Event()
         self.input_lock = asyncio.Lock()
-
-    def _track_msg(self, message: discord.Message):
-        if message.id not in self.encounter_msg_ids:
-            self.encounter_msg_ids.append(message.id)
-            save_last_fight_msg_ids(self.encounter_msg_ids)
 
     @staticmethod
     async def _react_safe(message: discord.Message, emoji: str):
@@ -152,9 +145,6 @@ class MobEncounter:
             return
         if message.author.bot or message.channel.id != self.channel.id:
             return
-
-        # Keep player messages visible during/after this fight, and clear them when the next threat spawns
-        self._track_msg(message)
 
         if not self.accepting_input:
             return
@@ -405,9 +395,7 @@ class MobEncounter:
         files = self._collect_threat_files()
         if files:
             kwargs["files"] = files
-        msg = await self.channel.send(**kwargs)
-        self._track_msg(msg)
-        return msg
+        return await self.channel.send(**kwargs)
 
     async def run(
         self,
@@ -438,7 +426,6 @@ class MobEncounter:
                     view=reg_view,
                     allowed_mentions=discord.AllowedMentions(roles=True),
                 )
-                self._track_msg(status_msg)
                 await asyncio.sleep(config.REGISTRATION_SECONDS)
                 self.registration_open = False
                 reg_view.disable_all()

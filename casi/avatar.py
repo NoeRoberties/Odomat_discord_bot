@@ -908,8 +908,8 @@ class ChestView(discord.ui.View):
             except discord.HTTPException:
                 pass
 
-            # A new module can change who leads the Modules leaderboard
-            if not is_dup and interaction.guild:
+            # Always keep Modules #1 title synced (even if manually stripped earlier)
+            if interaction.guild:
                 from casi.rankings import sync_server_titles
                 await sync_server_titles(interaction.guild)
         finally:

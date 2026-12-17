@@ -3,20 +3,6 @@ import json
 from casi import config
 
 
-def load_last_fight_msg_ids() -> list[int]:
-    try:
-        with open(config.LAST_FIGHT_FILE, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-            return [int(mid) for mid in raw] if isinstance(raw, list) else []
-    except (FileNotFoundError, json.JSONDecodeError, ValueError):
-        return []
-
-
-def save_last_fight_msg_ids(msg_ids: list[int]):
-    with open(config.LAST_FIGHT_FILE, "w", encoding="utf-8") as f:
-        json.dump(msg_ids, f)
-
-
 def load_combat_data() -> dict:
     try:
         with open(config.DATA_FILE, "r", encoding="utf-8") as f:

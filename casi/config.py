@@ -29,7 +29,6 @@ THREAT_ALERTS_ROLE_ID = get_env_int("THREAT_ALERTS")
 DEFAULT_ROLE_ID = get_env_int("DEFAULT_ROLE", "DEFAULT_ROLE_ID")
 
 DATA_FILE = os.path.join(BASE_DIR, "combat_data.json")
-LAST_FIGHT_FILE = os.path.join(BASE_DIR, "last_fight_msgs.json")
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 
 SPAWN_MIN_SECONDS = 2 * 60       # 2 minutes
