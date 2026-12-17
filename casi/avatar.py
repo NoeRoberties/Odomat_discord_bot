@@ -917,13 +917,11 @@ class GarageView(discord.ui.View):
             for mid in slot_mods:
                 mod = MODULES[mid]
                 rmeta = RARITY_META[mod["rarity"]]
-                qty = inv.get(mid, 1)
-                desc = f"{rmeta['label']} • x{qty}" if qty > 1 else rmeta["label"]
                 options.append(
                     discord.SelectOption(
                         label=mod["name"],
                         value=mid,
-                        description=desc,
+                        description=rmeta["label"],
                         emoji=discord.PartialEmoji.from_str(rarity_emoji(mod["rarity"])),
                         default=(equipped[slot] == mid),
                     )
