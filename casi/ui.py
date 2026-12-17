@@ -87,20 +87,17 @@ def build_leaderboard_embed(mode: str, data: dict) -> discord.Embed:
 
     if mode == "modules":
         title = "📦 Modules Leaderboard"
-        footer = "Most different modules owned • Ties go to whoever got there first."
         empty = "*Nobody has opened a chest yet.*"
         total = len(MODULES)
         line = lambda p, score: f"**{score}/{total}** modules" + (" ✅" if score == total else "")
     elif mode == "threats":
         title = "🗂️ Threats Leaderboard"
-        footer = "Most different threats defeated • Ties go to whoever got there first • /index"
         empty = "*No threat defeated yet.*"
         total = total_threats()
         line = lambda p, score: f"**{score}/{total}** threats" + (" ✅" if score == total else "")
     else:
         mode = "xp"
         title = "🏆 XP Leaderboard"
-        footer = "Earn XP by defeating threats in this channel."
         empty = "*No combat records logged yet.*"
         line = lambda p, score: (
             f"`{config.get_rank_info(score)[0].replace(' // ', ' · ')}` • **{score:,} XP**"
@@ -114,9 +111,7 @@ def build_leaderboard_embed(mode: str, data: dict) -> discord.Embed:
     else:
         desc = empty
 
-    embed = discord.Embed(title=title, description=desc, color=discord.Color.gold())
-    embed.set_footer(text=footer)
-    return embed
+    return discord.Embed(title=title, description=desc, color=discord.Color.gold())
 
 
 def build_index_embed(target: discord.abc.User, data: dict) -> discord.Embed:
@@ -135,13 +130,11 @@ def build_index_embed(target: discord.abc.User, data: dict) -> discord.Embed:
             for mob_key, mob in tier["mobs"].items()
         ]
         blocks.append("\n".join(lines))
-    embed = discord.Embed(
+    return discord.Embed(
         title=f"🗂️ Threat Index — {target.display_name}",
         description="\n\n".join(blocks),
         color=discord.Color.dark_teal(),
     )
-    embed.set_footer(text="Only threats you helped defeat count.")
-    return embed
 
 
 def build_stats_embed(

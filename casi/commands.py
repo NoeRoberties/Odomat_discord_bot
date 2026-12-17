@@ -40,7 +40,6 @@ def register_commands(bot):
             color=discord.Color.blurple(),
         )
         embed.set_thumbnail(url=member.display_avatar.url)
-        embed.set_footer(text=f"Member #{member.guild.member_count}")
 
         await channel.send(embed=embed)
 

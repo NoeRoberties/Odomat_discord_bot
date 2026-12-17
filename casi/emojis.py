@@ -29,6 +29,7 @@ RARITY_ICONS = {
 
 # Shown when an icon is missing or couldn't be uploaded
 TIER_FALLBACK = {"C": "🟩", "B": "🟦", "A": "🟪", "S": "🟧", "GOD": "🟥"}
+CHEST_FALLBACK = {"supply": "📦", "vault": "💎"}
 RARITY_FALLBACK = {
     "starter": "⚪",
     "common": "🟩",
@@ -79,3 +80,7 @@ def tier_emoji(tier_key: str) -> str:
 
 def rarity_emoji(rarity: str) -> str:
     return APP_EMOJIS.get(RARITY_ICONS.get(rarity, ""), RARITY_FALLBACK.get(rarity, "⬜"))
+
+
+def chest_emoji(chest_key: str) -> str:
+    return APP_EMOJIS.get(f"chest_{chest_key}", CHEST_FALLBACK.get(chest_key, "📦"))

@@ -8,7 +8,7 @@ import discord
 from PIL import Image, ImageDraw, ImageFont
 
 from casi import config
-from casi.emojis import rarity_emoji
+from casi.emojis import chest_emoji, rarity_emoji
 from casi.storage import get_money, get_player, load_combat_data, save_combat_data
 
 MODULES_DIR = os.path.join(config.ASSETS_DIR, "module_drawings")
@@ -558,9 +558,6 @@ def build_avatar_embed(
         color=RARITY_META[best_rarity]["color"],
     )
     embed.set_image(url=img_url)
-    embed.set_footer(
-        text=f"Modules Unlocked: {len(owned)}/{len(MODULES)} • Use /chest and /garage in the game channel"
-    )
     return embed, file
 
 
@@ -571,7 +568,7 @@ def build_chest_menu_embed(user: discord.abc.User, player: dict | None) -> disco
     vault = CHEST_TYPES["vault"]
 
     embed = discord.Embed(
-        title="📦 Albetri Module Chests",
+        title="Albetri Module Chests",
         description=(
             f"Spend {config.CURRENCY_NAME} earned by defeating threats to unlock new robot modules.\n\n"
             f"**Your {config.CURRENCY_NAME}:** {config.fmt_money(avail)}\n"
@@ -580,16 +577,15 @@ def build_chest_menu_embed(user: discord.abc.User, player: dict | None) -> disco
         color=discord.Color.gold(),
     )
     embed.add_field(
-        name=f"📦 {supply['name']} — {config.fmt_money(supply['cost'])}",
-        value=supply["desc"],
+        name=f"{supply['name']} — {config.fmt_money(supply['cost'])}",
+        value=f"{chest_emoji('supply')} {supply['desc']}",
         inline=False,
     )
     embed.add_field(
-        name=f"💎 {vault['name']} — {config.fmt_money(vault['cost'])}",
-        value=vault["desc"],
+        name=f"{vault['name']} — {config.fmt_money(vault['cost'])}",
+        value=f"{chest_emoji('vault')} {vault['desc']}",
         inline=False,
     )
-    embed.set_footer(text=f"Operator: {user.display_name} • Flex your build anywhere with /avatar")
     return embed
 
 
@@ -631,12 +627,6 @@ def build_garage_embed(
             color=discord.Color.teal(),
         )
         embed.set_image(url=img_url)
-        embed.set_footer(
-            text=(
-                f"Body Colors: {len(owned_colors['body'])}/{len(BODY_COLORS)} • "
-                f"Energy Colors: {len(owned_colors['energy'])}/{len(ENERGY_COLORS)}"
-            )
-        )
         return embed, file
 
     slot_lines = []
@@ -663,9 +653,6 @@ def build_garage_embed(
         color=RARITY_META[best_rarity]["color"],
     )
     embed.set_image(url=img_url)
-    embed.set_footer(
-        text=f"Unlocked: {len(owned)}/{len(MODULES)} • {config.fmt_money(avail)} • Flex anywhere with /avatar"
-    )
     return embed, file
 
 
@@ -707,6 +694,7 @@ class ChestView(discord.ui.View):
             cfg = CHEST_TYPES[chest_key]
             btn = discord.ui.Button(
                 label=f"Open {cfg['name']} ({cfg['cost']} {config.CURRENCY_NAME})",
+                emoji=chest_emoji(chest_key),
                 style=style,
                 disabled=avail < cfg["cost"],
                 row=0,
@@ -795,7 +783,7 @@ class ChestView(discord.ui.View):
             self.last_dropped_id = dropped_id
 
             if is_dup:
-                status_line = f"📦 **Duplicate!** Stored in your inventory (you now own **x{inv[dropped_id]}**)."
+                status_line = f"{chest_emoji(chest_key)} **Duplicate!** Stored in your inventory (you now own **x{inv[dropped_id]}**)."
             else:
                 status_line = "🆕 **NEW MODULE UNLOCKED!** Click below to equip it right away."
                 # Local import: casi.rankings imports this module
@@ -809,15 +797,14 @@ class ChestView(discord.ui.View):
                 render_chest_animation_file, chest_key, dropped_id
             )
             rolling_embed = discord.Embed(
-                title=f"📦 Opening {cfg['name']}...",
+                title=f"Opening {cfg['name']}...",
                 description=(
-                    f"Decrypting module drop (`-{cfg['cost']} {config.CURRENCY_NAME}`)...\n"
+                    f"{chest_emoji(chest_key)} Decrypting module drop (`-{cfg['cost']} {config.CURRENCY_NAME}`)...\n"
                     "Watch the center line!"
                 ),
                 color=discord.Color.dark_grey(),
             )
             rolling_embed.set_image(url=gif_url)
-            rolling_embed.set_footer(text="Albetri Supply Roulette")
 
             self._set_rolling_buttons(chest_key)
             await interaction.response.edit_message(
@@ -846,7 +833,6 @@ class ChestView(discord.ui.View):
                 color=rmeta["color"],
             )
             embed.set_image(url=preview_url)
-            embed.set_footer(text=f"Opened {cfg['name']} • Use /garage to mix & match or /avatar to flex")
 
             self._rebuild_buttons()
             try:
