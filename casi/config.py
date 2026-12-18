@@ -33,7 +33,7 @@ ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 
 SPAWN_MIN_SECONDS = 2 * 60       # 2 minutes
 SPAWN_MAX_SECONDS = 5 * 60       # 5 minutes
-REGISTRATION_SECONDS = 20        # Time players have to click Join Fight
+REGISTRATION_SECONDS = 45        # Time players have to click Join Fight
 TURN_TRANSITION_DELAY = 0.6      # Brief breath between early-finished prompts
 AFK_DROP_MISSES = 2              # Drop non-responding unit from wait list after 2 missed prompts
 
@@ -73,9 +73,9 @@ IDLE_RETREAT_ROUNDS = 3          # Threat retreats after this many turns in a ro
 THREAT_TIERS = {
     "C": {
         "label": "C-TIER",
-        "weight": 47,
+        "weight": 52.8,
         "color": discord.Color.green(),
-        "max_rounds": 10,
+        "max_rounds": 20,
         "words": [
             "albetri", "sand", "core", "drone", "pulse", "scrap", "vault",
             "nexus", "shard", "spark", "relay", "orbit", "flint", "prism",
@@ -83,11 +83,13 @@ THREAT_TIERS = {
             "sector", "matrix", "beacon", "static", "circuit", "turbine",
             "salvage", "thermal", "chassis", "scanner", "battery", "conduit",
             "reactor", "antenna", "plating", "dust", "mirage", "quartz",
+            "memory core", "alloy hull", "dune walker", "laser grid",
+            "heat sink", "dust cloud", "static field", "signal jam",
         ],
         "mobs": {
             "drone": {
                 "name": "ROGUE DRONE",
-                "hp": 220,
+                "hp": 330,
                 "consolation_xp": 4,
                 "top3_damage_xp": (12, 7, 4),
                 "last_hit_xp": 8,
@@ -96,7 +98,7 @@ THREAT_TIERS = {
             },
             "sand_mite": {
                 "name": "SAND MITE",
-                "hp": 190,
+                "hp": 300,
                 "consolation_xp": 3,
                 "top3_damage_xp": (10, 6, 3),
                 "last_hit_xp": 7,
@@ -105,7 +107,7 @@ THREAT_TIERS = {
             },
             "scrap_crawler": {
                 "name": "SCRAP CRAWLER",
-                "hp": 205,
+                "hp": 315,
                 "consolation_xp": 4,
                 "top3_damage_xp": (11, 6, 4),
                 "last_hit_xp": 7,
@@ -114,7 +116,7 @@ THREAT_TIERS = {
             },
             "relay_wisp": {
                 "name": "RELAY WISP",
-                "hp": 240,
+                "hp": 345,
                 "consolation_xp": 4,
                 "top3_damage_xp": (13, 8, 4),
                 "last_hit_xp": 8,
@@ -123,7 +125,7 @@ THREAT_TIERS = {
             },
             "rust_sentry": {
                 "name": "RUST SENTRY",
-                "hp": 260,
+                "hp": 360,
                 "consolation_xp": 5,
                 "top3_damage_xp": (14, 8, 5),
                 "last_hit_xp": 9,
@@ -134,9 +136,9 @@ THREAT_TIERS = {
     },
     "B": {
         "label": "B-TIER",
-        "weight": 32,
+        "weight": 36,
         "color": discord.Color.blue(),
-        "max_rounds": 15,
+        "max_rounds": 20,
         "words": [
             "black sand", "override", "purge core", "sandstorm", "automaton",
             "overload", "firewall", "outer wall", "data vault", "power cell",
@@ -145,11 +147,13 @@ THREAT_TIERS = {
             "pulse cannon", "iron spire", "sand viper", "core breach",
             "lockdown", "recalibrate", "subroutine", "telemetry",
             "disruptor", "blackout", "sand drift", "servo lock",
+            "terminate protocol", "breach outer wall", "critical overload",
+            "bypass firewall", "extract memory core", "kinetic discharge"
         ],
         "mobs": {
             "stalker": {
                 "name": "DUNE STALKER",
-                "hp": 475,
+                "hp": 545,
                 "consolation_xp": 6,
                 "top3_damage_xp": (20, 12, 6),
                 "last_hit_xp": 14,
@@ -158,7 +162,7 @@ THREAT_TIERS = {
             },
             "dust_reaver": {
                 "name": "DUST REAVER",
-                "hp": 430,
+                "hp": 495,
                 "consolation_xp": 6,
                 "top3_damage_xp": (19, 11, 6),
                 "last_hit_xp": 13,
@@ -167,7 +171,7 @@ THREAT_TIERS = {
             },
             "glass_viper": {
                 "name": "GLASS VIPER",
-                "hp": 460,
+                "hp": 520,
                 "consolation_xp": 7,
                 "top3_damage_xp": (21, 13, 7),
                 "last_hit_xp": 15,
@@ -176,7 +180,7 @@ THREAT_TIERS = {
             },
             "ironback_hauler": {
                 "name": "IRONBACK HAULER",
-                "hp": 500,
+                "hp": 580,
                 "consolation_xp": 7,
                 "top3_damage_xp": (23, 14, 7),
                 "last_hit_xp": 16,
@@ -187,7 +191,7 @@ THREAT_TIERS = {
     },
     "A": {
         "label": "A-TIER",
-        "weight": 15,
+        "weight": 10,
         "color": discord.Color.purple(),
         "max_rounds": 20,
         "words": [
@@ -197,12 +201,14 @@ THREAT_TIERS = {
             "orbital relay link", "stabilize reactor", "corrupted directive",
             "override security", "seismic shockwave", "purge rogue signal",
             "reroute power grid", "containment failure", "neural desync",
-            "deploy countermeasures", "thermal cascade",
+            "deploy countermeasures", "thermal cascade", "initiate core meltdown",
+            "corrupted memory cascade", "rogue swarm convergence",
+            "seismic fault rupture", "purge the black sand"
         ],
         "mobs": {
             "siege": {
                 "name": "CORRUPTED SIEGE CORE",
-                "hp": 670,
+                "hp": 820,
                 "consolation_xp": 10,
                 "top3_damage_xp": (35, 22, 12),
                 "last_hit_xp": 25,
@@ -211,7 +217,7 @@ THREAT_TIERS = {
             },
             "storm_harbinger": {
                 "name": "STORM HARBINGER",
-                "hp": 720,
+                "hp": 855,
                 "consolation_xp": 11,
                 "top3_damage_xp": (38, 24, 13),
                 "last_hit_xp": 27,
@@ -220,7 +226,7 @@ THREAT_TIERS = {
             },
             "sand_colossus": {
                 "name": "BLACK SAND COLOSSUS",
-                "hp": 750,
+                "hp": 890,
                 "consolation_xp": 12,
                 "top3_damage_xp": (40, 25, 14),
                 "last_hit_xp": 28,
@@ -231,9 +237,9 @@ THREAT_TIERS = {
     },
     "S": {
         "label": "S-TIER",
-        "weight": 5,
+        "weight": 1,
         "color": discord.Color.orange(),
-        "max_rounds": 25,
+        "max_rounds": 20,
         "words": [
             "initiate core meltdown", "black sand storm surge",
             "orbital strike incoming", "reactor containment breach",
@@ -242,12 +248,14 @@ THREAT_TIERS = {
             "seismic fault rupture", "corrupted memory cascade",
             "emergency power reroute", "overcharged pulse array",
             "perimeter walls collapsing", "threat uplink detected",
-            "purge the black sand",
+            "purge the black sand", "ethereal bombing necessary",
+            "elite units coming soon", "the natural disaster will not stop",
+            "it is too strong to be contained", "threat destruction is vital directive"
         ],
         "mobs": {
             "mainframe_warden": {
                 "name": "MAINFRAME WARDEN",
-                "hp": 1100,
+                "hp": 1160,
                 "consolation_xp": 16,
                 "top3_damage_xp": (55, 35, 20),
                 "last_hit_xp": 40,
@@ -256,7 +264,7 @@ THREAT_TIERS = {
             },
             "dune_leviathan": {
                 "name": "ABYSSAL DUNE LEVIATHAN",
-                "hp": 1250,
+                "hp": 1220,
                 "consolation_xp": 18,
                 "top3_damage_xp": (60, 38, 22),
                 "last_hit_xp": 45,
@@ -267,7 +275,7 @@ THREAT_TIERS = {
     },
     "GOD": {
         "label": "GOD-TIER",
-        "weight": 1,
+        "weight": 0.2,
         "color": discord.Color.red(),
         "max_rounds": 35,
         "words": [
@@ -276,6 +284,11 @@ THREAT_TIERS = {
             "initiate final purge sequence now", "the mainframe dreams of extinction",
             "all relays converge on the abyss", "reactor critical across every sector",
             "the dunes remember what we buried", "terminate every rogue directive",
+            "it will never forgive what they did", "empires will fall under its power",
+            "usage of forbidden weapons required", "you can cry but it does not listen",
+            "they tried to seal it away", "energetic signature cannot be real",
+            "it comes from another realm", "last resources engaged in the fight",
+            "we need a miracle to vanquish", "casi will not let this happen",
         ],
         "mobs": {
             "sand_sovereign": {

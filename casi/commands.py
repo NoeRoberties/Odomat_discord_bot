@@ -64,7 +64,7 @@ def register_commands(bot):
     @app_commands.describe(
         tier="Threat tier to spawn, a random mob is picked in it (leave empty for random)",
         mob="Specific threat to spawn (overrides tier)",
-        skip_countdown="Skip the 20s Join Fight registration window and start combat solo immediately",
+        skip_countdown="Skip the Join Fight registration window and start combat solo immediately",
     )
     @app_commands.choices(
         tier=[

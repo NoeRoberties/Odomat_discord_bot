@@ -109,7 +109,7 @@ RARITY_STAT_VALUES = {
 }
 
 # Stat bonus gained per Clearance Rank level above Tier 0
-LEVEL_STAT_STEP = {"damage": 2, "crit": 1, "earning": 2}
+LEVEL_STAT_STEP = {"damage": 5, "crit": 1, "earning": 2}
 
 STAT_LABELS = {
     "damage": "DMG",
@@ -124,7 +124,7 @@ MODULES: dict[str, dict] = {
     "leftDefault": {"name": "Standard Left Arm", "slot": "left", "rarity": "starter", "stat": None},
     "rightDefault": {"name": "Standard Right Arm", "slot": "right", "rarity": "starter", "stat": None},
     # --- Legs ---
-    "leg1": {"name": "Crawler Treads", "slot": "leg", "rarity": "rare", "stat": "damage"},
+    "leg1": {"name": "Crawler Treads", "slot": "leg", "rarity": "epic", "stat": "damage"},
     "leg2": {"name": "Plasma Thruster", "slot": "leg", "rarity": "legendary", "stat": "crit"},
     "leg3": {"name": "Strider Legs", "slot": "leg", "rarity": "common", "stat": "crit"},
     "leg4": {"name": "Booster Greaves", "slot": "leg", "rarity": "rare", "stat": "crit"},
@@ -159,14 +159,14 @@ CHEST_TYPES = {
     "supply": {
         "name": "Supply Chest",
         "cost": 50,
-        "desc": "50% Common • 30% Rare • 14% Epic • 6% Legendary",
-        "weights": [("common", 50), ("rare", 30), ("epic", 14), ("legendary", 6)],
+        "desc": "55% Common • 35% Rare • 9% Epic • 1% Legendary",
+        "weights": [("common", 55), ("rare", 35), ("epic", 9), ("legendary", 1)],
     },
     "vault": {
         "name": "Vault Chest",
         "cost": 150,
-        "desc": "55% Rare • 30% Epic • 15% Legendary (Rare+ guaranteed)",
-        "weights": [("rare", 55), ("epic", 30), ("legendary", 15)],
+        "desc": "65% Rare • 27% Epic • 8% Legendary",
+        "weights": [("rare", 65), ("epic", 27), ("legendary", 8)],
     },
 }
 

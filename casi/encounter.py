@@ -410,7 +410,7 @@ class MobEncounter:
             )
             status_msg: discord.Message | None = None
 
-            # 1. 20-second registration window (unless skipped by admin test)
+            # 1. Registration window (unless skipped by admin test)
             if skip_countdown:
                 if initiator:
                     self.registered_units[initiator.id] = initiator.display_name
