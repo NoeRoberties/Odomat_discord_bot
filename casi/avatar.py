@@ -159,16 +159,25 @@ CHEST_TYPES = {
     "supply": {
         "name": "Supply Chest",
         "cost": 50,
-        "desc": "55% Common • 35% Rare • 9% Epic • 1% Legendary",
         "weights": [("common", 55), ("rare", 35), ("epic", 9), ("legendary", 1)],
     },
     "vault": {
         "name": "Vault Chest",
         "cost": 150,
-        "desc": "65% Rare • 27% Epic • 8% Legendary",
         "weights": [("rare", 65), ("epic", 27), ("legendary", 8)],
     },
 }
+
+
+def format_chest_rates(chest_key: str) -> str:
+    """Build exact drop-rate text directly from CHEST_TYPES weights so it never drifts."""
+    weights = CHEST_TYPES[chest_key]["weights"]
+    total = sum(w for _, w in weights) or 1
+    parts = []
+    for rarity, w in weights:
+        pct = round(w * 100 / total) if total != 100 else w
+        parts.append(f"{rarity_emoji(rarity)} **{pct}%** {RARITY_META[rarity]['label']}")
+    return " • ".join(parts)
 
 
 # ==========================================
@@ -643,12 +652,12 @@ def build_chest_menu_embed(user: discord.abc.User, player: dict | None) -> disco
     )
     embed.add_field(
         name=f"{supply['name']} — {config.fmt_money(supply['cost'])}",
-        value=f"{chest_emoji('supply')} {supply['desc']}",
+        value=f"{chest_emoji('supply')} {format_chest_rates('supply')}",
         inline=False,
     )
     embed.add_field(
         name=f"{vault['name']} — {config.fmt_money(vault['cost'])}",
-        value=f"{chest_emoji('vault')} {vault['desc']}",
+        value=f"{chest_emoji('vault')} {format_chest_rates('vault')}",
         inline=False,
     )
     return embed
