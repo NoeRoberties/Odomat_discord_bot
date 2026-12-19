@@ -2,16 +2,19 @@ import discord
 from discord import app_commands
 
 from casi import config
-from casi.emojis import tier_emoji
+from casi.emojis import rarity_emoji, tier_emoji
 from casi.avatar import (
+    MODULES,
+    RARITY_META,
     ChestView,
     GarageView,
     build_avatar_embed,
     build_chest_menu_embed,
     build_garage_embed,
+    get_module_inventory,
 )
-from casi.rankings import sync_server_titles
-from casi.storage import load_combat_data
+from casi.rankings import record_new_module, sync_server_titles
+from casi.storage import get_money, get_player, load_combat_data, save_combat_data
 from casi.ui import (
     LeaderboardView,
     build_game_guide_embed,
@@ -292,3 +295,124 @@ def register_commands(bot):
             f"🧹 Cleared **{len(deleted)}** messages (pinned messages kept).",
             ephemeral=True,
         )
+
+    @bot.tree.command(
+        name="give",
+        description="[Admin] Give Scrap, XP, or a module to a player",
+    )
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(
+        player="Operator to receive the item",
+        item="Scrap, XP, or module name/ID",
+        quantity="Amount of Scrap or XP to give (default: 1)",
+    )
+    async def give_command(
+        interaction: discord.Interaction,
+        player: discord.Member,
+        item: str,
+        quantity: app_commands.Range[int, 1, 1_000_000] = 1,
+    ):
+        if player.bot:
+            await interaction.response.send_message(
+                "Bots cannot hold player inventory or stats.", ephemeral=True
+            )
+            return
+
+        raw_item = item.strip()
+        key = raw_item.lower()
+
+        # Resolve module by exact ID or case-insensitive module name
+        module_id = None
+        if raw_item in MODULES:
+            module_id = raw_item
+        else:
+            for mid, mod in MODULES.items():
+                if mid.lower() == key or mod["name"].lower() == key:
+                    module_id = mid
+                    break
+
+        if key not in ("scrap", "xp", "all_modules") and module_id is None:
+            await interaction.response.send_message(
+                f"Unknown item `{item}`. Pick Scrap, XP, or a module from the autocomplete list.",
+                ephemeral=True,
+            )
+            return
+
+        data = load_combat_data()
+        target = get_player(data, player.id, player.display_name)
+        reply = ""
+        sync_titles = False
+
+        if key == "scrap":
+            target["money"] = get_money(target) + quantity
+            save_combat_data(data)
+            reply = (
+                f"✅ Gave **{config.fmt_money(quantity)}** to **{player.display_name}** "
+                f"(now **{config.fmt_money(target['money'])}**)."
+            )
+        elif key == "xp":
+            target["xp"] = target.get("xp", 0) + quantity
+            save_combat_data(data)
+            rank_title, _, _, _ = config.get_rank_info(target["xp"])
+            reply = (
+                f"✅ Gave **+{quantity:,} XP** to **{player.display_name}** "
+                f"(now **{target['xp']:,} XP** • `{rank_title}`)."
+            )
+            sync_titles = True
+        elif key == "all_modules":
+            inv = get_module_inventory(target)
+            added = 0
+            for mid in MODULES:
+                if mid not in inv:
+                    inv[mid] = 1
+                    added += 1
+            target["module_inventory"] = inv
+            target["owned_modules"] = list(inv.keys())
+            if added > 0:
+                record_new_module(target)
+            save_combat_data(data)
+            reply = f"✅ Unlocked all **{len(MODULES)}** modules for **{player.display_name}** ({added} new)."
+            sync_titles = True
+        else:
+            mod = MODULES[module_id]
+            rmeta = RARITY_META[mod["rarity"]]
+            inv = get_module_inventory(target)
+            is_new = module_id not in inv
+            inv[module_id] = inv.get(module_id, 0) + quantity
+            target["module_inventory"] = inv
+            target["owned_modules"] = list(inv.keys())
+            if is_new:
+                record_new_module(target)
+            save_combat_data(data)
+            status_note = "Unlocked" if is_new else "Already owned"
+            reply = (
+                f"✅ Gave {rarity_emoji(mod['rarity'])} **{mod['name']}** `[{rmeta['tag']}]` "
+                f"to **{player.display_name}** ({status_note})."
+            )
+            sync_titles = is_new
+
+        await interaction.response.send_message(reply, ephemeral=True)
+        if sync_titles and interaction.guild:
+            await sync_server_titles(interaction.guild)
+
+    @give_command.autocomplete("item")
+    async def give_item_autocomplete(
+        interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        query = current.lower()
+        choices: list[app_commands.Choice[str]] = [
+            app_commands.Choice(name="🔩 Scrap (Currency)", value="scrap"),
+            app_commands.Choice(name="✨ XP (Rank Experience)", value="xp"),
+            app_commands.Choice(name="🔧 All Modules (Unlock All)", value="all_modules"),
+        ]
+        for mid, mod in MODULES.items():
+            if mod["rarity"] == "starter":
+                continue
+            rmeta = RARITY_META[mod["rarity"]]
+            choices.append(
+                app_commands.Choice(name=f"[{rmeta['tag']}] {mod['name']}", value=mid)
+            )
+        if query:
+            choices = [c for c in choices if query in c.name.lower() or query in c.value.lower()]
+        return choices[:25]
