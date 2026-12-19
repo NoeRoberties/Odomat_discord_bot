@@ -217,6 +217,8 @@ def build_stats_embed(
 def build_game_guide_embed() -> discord.Embed:
     spawn_min = config.SPAWN_MIN_SECONDS // 60
     spawn_max = config.SPAWN_MAX_SECONDS // 60
+    drop_min_h = config.DROP_MIN_SECONDS // 3600
+    drop_max_h = config.DROP_MAX_SECONDS // 7200
     tiers_line = " · ".join(
         f"{tier_emoji(key)} **{key}**" for key in config.THREAT_TIERS
     )
@@ -225,13 +227,13 @@ def build_game_guide_embed() -> discord.Embed:
     embed = discord.Embed(
         title="⚔️ THREAT INTERCEPTION",
         description=(
-            f"Threats hit the Albetri perimeter every **{spawn_min}–{spawn_max} min**.\n"
-            "**Type fast. Hit hard. Get paid.**"
+            f"Threats spawn **{spawn_min}–{spawn_max} min** after each fight.\n"
+            "**Type fast. Upgrade your unit. Claim drops.**"
         ),
         color=discord.Color.blurple(),
     )
     embed.add_field(
-        name="🎯 How to fight",
+        name="🎯 Combat",
         value=(
             f"**1.** 🚨 Threat spotted → hit **Join Fight** within **{config.REGISTRATION_SECONDS}s**\n"
             "**2.** ⌨️ Type the word on screen. Faster = more damage\n"
@@ -241,31 +243,40 @@ def build_game_guide_embed() -> discord.Embed:
         inline=False,
     )
     embed.add_field(
-        name="⚠️ Know your enemy",
+        name="⚠️ Threats",
         value=(
             f"{tiers_line}\n"
-            "Higher tier = tougher threat, bigger loot.\n"
-            "-# Its identity stays hidden until the fight begins."
+            "Higher tier = tougher threat, bigger XP & Scrap.\n"
+            "-# Threat identity stays hidden until registration closes."
         ),
         inline=False,
     )
     embed.add_field(
-        name="💰 Loot",
+        name="💰 Loot, Drops & Chests",
         value=(
-            "✨ **XP** → your rank. Bonus for the top 3 and the killing blow.\n"
-            f"{money} → your wallet. Everyone gets some, the top 3 get more.\n"
-            "👑 #1 in XP, modules or threats holds a live role."
+            f"✨ **XP** → ranks up your unit · {money} → chests & paints\n"
+            f"🪂 **Airdrops** spawn every **{drop_min_h}–{drop_max_h}h** — first to click wins Scrap or a **Free Chest Token**\n"
+            "🎟️ **Chest Tokens** stack and are used automatically before Scrap in `/chest`\n"
+            "👑 **#1** in XP (**Veteran**), Modules (**Collector**) & Threats (**Berserker**) holds a live role"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="⚡ Unit Progression & Stats",
+        value=(
+            "**Leveling up** boosts **⚔️ Damage**, **💥 Crit Chance** (`1.5×`), and **🔩 Earning** (XP & Scrap).\n"
+            "Equipping **Modules** in `/garage` adds stat bonuses scaled by rarity (`Common` → `Legendary`)."
         ),
         inline=False,
     )
     embed.add_field(
         name="🛠️ Commands",
         value=(
-            f"`/chest` open module chests with {config.CURRENCY_NAME}\n"
-            "`/garage` equip parts & paint your robot\n"
-            "`/avatar` flex your robot (any channel)\n"
-            "`/index` see which threats you've vanquished\n"
-            "`/stats` · `/leaderboard` · `/help`"
+            "`/daily` once-a-day Scrap & rare Chest Token drop\n"
+            f"`/chest` open module chests with free tokens or {config.CURRENCY_NAME}\n"
+            "`/garage` equip modules (stats) & customize paint colors\n"
+            "`/avatar` flex your robot & stats (any channel)\n"
+            "`/index` · `/stats` · `/leaderboard` · `/help`"
         ),
         inline=False,
     )

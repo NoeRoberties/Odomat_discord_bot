@@ -8,6 +8,7 @@ from casi.airdrop import (
     make_chest_lot,
     make_color_lot,
     make_module_lot,
+    run_daily_drop,
 )
 from casi.emojis import rarity_emoji, tier_emoji
 from casi.avatar import (
@@ -392,6 +393,19 @@ def register_commands(bot):
         embed = build_chest_menu_embed(interaction.user, data.get(str(interaction.user.id)))
         view = ChestView(interaction.user.id, interaction.user.display_name)
         await interaction.response.send_message(embed=embed, view=view)
+
+    @bot.tree.command(
+        name="daily",
+        description="Claim your once-a-day Scrap & rare Chest Token roulette drop",
+    )
+    async def daily(interaction: discord.Interaction):
+        if interaction.channel_id != config.PUZZLE_CHANNEL_ID:
+            await interaction.response.send_message(
+                f"Daily drops can only be claimed in <#{config.PUZZLE_CHANNEL_ID}>.",
+                ephemeral=True,
+            )
+            return
+        await run_daily_drop(interaction)
 
     @bot.tree.command(
         name="garage",

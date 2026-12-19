@@ -1,4 +1,5 @@
 import asyncio
+from datetime import date, datetime, timedelta
 import os
 import random
 
@@ -71,6 +72,60 @@ AIRDROP_REWARDS: dict[str, dict] = {
         "chest": "vault",
         "amount": 1,
         "weight": 4,
+        "rarity": "legendary",
+    },
+}
+
+DAILY_REWARDS: dict[str, dict] = {
+    "scrap_15": {
+        "label": "15 Scrap",
+        "kind": "scrap",
+        "amount": 15,
+        "weight": 35,
+        "rarity": "common",
+    },
+    "scrap_25": {
+        "label": "25 Scrap",
+        "kind": "scrap",
+        "amount": 25,
+        "weight": 28,
+        "rarity": "common",
+    },
+    "scrap_40": {
+        "label": "40 Scrap",
+        "kind": "scrap",
+        "amount": 40,
+        "weight": 18,
+        "rarity": "rare",
+    },
+    "scrap_75": {
+        "label": "75 Scrap",
+        "kind": "scrap",
+        "amount": 75,
+        "weight": 10,
+        "rarity": "rare",
+    },
+    "scrap_125": {
+        "label": "125 Scrap",
+        "kind": "scrap",
+        "amount": 125,
+        "weight": 4,
+        "rarity": "epic",
+    },
+    "supply_chest": {
+        "label": "Supply Chest",
+        "kind": "token",
+        "chest": "supply",
+        "amount": 1,
+        "weight": 4,
+        "rarity": "rare",
+    },
+    "vault_chest": {
+        "label": "Vault Chest",
+        "kind": "token",
+        "chest": "vault",
+        "amount": 1,
+        "weight": 1,
         "rarity": "legendary",
     },
 }
@@ -150,12 +205,6 @@ def make_color_lot(color_kind: str, color_id: str) -> dict:
     }
 
 
-def roll_airdrop_reward() -> str:
-    keys = list(AIRDROP_REWARDS.keys())
-    weights = [AIRDROP_REWARDS[k]["weight"] for k in keys]
-    return random.choices(keys, weights=weights, k=1)[0]
-
-
 def _buyable_color_pool() -> list[tuple[str, str, int]]:
     pool: list[tuple[str, str, int]] = []
     for ckind, table in (("body", BODY_COLORS), ("energy", ENERGY_COLORS)):
@@ -166,14 +215,22 @@ def _buyable_color_pool() -> list[tuple[str, str, int]]:
     return pool
 
 
+def roll_weighted_reward(table: dict[str, dict]) -> dict:
+    keys = list(table.keys())
+    weights = [table[k]["weight"] for k in keys]
+    cfg = table[random.choices(keys, weights=weights, k=1)[0]]
+    if cfg["kind"] == "token":
+        return make_chest_lot(cfg["chest"])
+    return make_scrap_lot(cfg["amount"])
+
+
 def roll_drop_lot(category: str) -> dict:
     """Roll one reward lot according to drop category."""
     if category == "airdrop":
-        rk = roll_airdrop_reward()
-        cfg = AIRDROP_REWARDS[rk]
-        if cfg["kind"] == "token":
-            return make_chest_lot(cfg["chest"])
-        return make_scrap_lot(cfg["amount"])
+        return roll_weighted_reward(AIRDROP_REWARDS)
+
+    if category == "daily":
+        return roll_weighted_reward(DAILY_REWARDS)
 
     if category == "any":
         category = random.choices(
@@ -299,13 +356,13 @@ def _get_lot_icon(lot: dict) -> Image.Image | None:
 
     amt = lot["amount"]
     canvas = Image.new("RGBA", (64, 60), (0, 0, 0, 0))
-    if amt <= 10:
+    if amt <= 20:
         canvas.alpha_composite(_draw_bolt_sprite(34, (175, 192, 212)), (15, 13))
-    elif amt <= 20:
+    elif amt <= 35:
         bolt = _draw_bolt_sprite(28, (186, 204, 224))
         canvas.alpha_composite(bolt, (7, 19))
         canvas.alpha_composite(bolt, (28, 12))
-    elif amt <= 50:
+    elif amt <= 80:
         bolt = _draw_bolt_sprite(26, (150, 218, 255))
         canvas.alpha_composite(bolt, (19, 4))
         canvas.alpha_composite(bolt, (7, 25))
@@ -346,12 +403,79 @@ def render_drop_animation_file(category: str, win_lot: dict) -> tuple[discord.Fi
         font_label,
         highlight=True,
     )
-    header = (
-        "SUPPLY AIRDROP // OPENING CRATE..."
-        if category == "airdrop"
-        else f"{category.upper()} DROP // ROLLING REWARD..."
-    )
+    if category == "airdrop":
+        header = "SUPPLY AIRDROP // OPENING CRATE..."
+    elif category == "daily":
+        header = "DAILY SUPPLY // ROLLING REWARD..."
+    else:
+        header = f"{category.upper()} DROP // ROLLING REWARD..."
     return encode_roulette_gif(header, cards, win_idx, win_card, f"drop_{category}")
+
+
+async def run_daily_drop(interaction: discord.Interaction):
+    """Run an operator's once-per-day CS:GO daily drop (Scrap or rare Chest Token)."""
+    today = date.today()
+    today_str = today.isoformat()
+    data = load_combat_data()
+    player = get_player(data, interaction.user.id, interaction.user.display_name)
+
+    if player.get("last_daily_date") == today_str:
+        next_reset = datetime.combine(today + timedelta(days=1), datetime.min.time())
+        next_ts = int(next_reset.timestamp())
+        await interaction.response.send_message(
+            f"⏳ You already claimed today's daily drop! Resets <t:{next_ts}:R>.",
+            ephemeral=True,
+        )
+        return
+
+    # Stamp date and credit reward synchronously before any await to prevent double claims
+    win_lot = roll_drop_lot("daily")
+    rmeta = RARITY_META[win_lot["rarity"]]
+    player["last_daily_date"] = today_str
+    if win_lot["kind"] == "token":
+        tokens = get_chest_tokens(player)
+        tokens[win_lot["chest"]] += win_lot["amount"]
+        player["chest_tokens"] = tokens
+    else:
+        player["money"] = get_money(player) + win_lot["amount"]
+    save_combat_data(data)
+
+    gif_file, gif_url, anim_seconds = await asyncio.to_thread(
+        render_drop_animation_file, "daily", win_lot
+    )
+    rolling_embed = discord.Embed(
+        title=f"🎁 Daily Drop — {interaction.user.display_name}",
+        description="Rolling today's Scrap & Chest supply...",
+        color=discord.Color.dark_grey(),
+    )
+    rolling_embed.set_image(url=gif_url)
+    await interaction.response.send_message(embed=rolling_embed, file=gif_file)
+
+    await asyncio.sleep(max(3.6, anim_seconds + 0.35))
+
+    new_money = get_money(player)
+    new_tokens = get_chest_tokens(player)
+    if win_lot["kind"] == "token":
+        reward_line = (
+            f"{rarity_emoji(win_lot['rarity'])} {chest_emoji(win_lot['chest'])} "
+            f"**+1 Free {win_lot['label']} Token!**"
+        )
+    else:
+        reward_line = f"{rarity_emoji(win_lot['rarity'])} **{config.fmt_money(win_lot['amount'])}!**"
+
+    reveal_embed = discord.Embed(
+        title=f"🎁 DAILY DROP — {interaction.user.display_name}",
+        description=(
+            f"**Reward:** {reward_line}\n\n"
+            f"**Wallet:** {config.fmt_money(new_money)}\n"
+            f"**Free Tokens:** {format_tokens_line(new_tokens)}"
+        ),
+        color=rmeta["color"],
+    )
+    try:
+        await interaction.edit_original_response(embed=reveal_embed, attachments=[])
+    except discord.HTTPException:
+        pass
 
 
 def format_airdrop_rates() -> str:
