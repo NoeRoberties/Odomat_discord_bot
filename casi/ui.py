@@ -8,7 +8,9 @@ from casi.avatar import (
     MODULES,
     ChestView,
     build_chest_menu_embed,
+    format_tokens_line,
     format_unit_stats_line,
+    get_chest_tokens,
     get_equipped,
     get_equipped_colors,
     get_owned_modules,
@@ -170,10 +172,17 @@ def build_stats_embed(
     )
     embed.set_thumbnail(url=avatar_url)
 
+    tokens = get_chest_tokens(p)
+    token_line = (
+        f"\n🎁 **Free Tokens:** {format_tokens_line(tokens)}"
+        if (tokens["supply"] > 0 or tokens["vault"] > 0)
+        else ""
+    )
+
     embed.add_field(
         name=config.ZERO_WIDTH,  # Invisible title: Discord requires every field to have one
         value=(
-            f"{config.CURRENCY_EMOJI} **{config.CURRENCY_NAME}:** {money:,}\n"
+            f"{config.CURRENCY_EMOJI} **{config.CURRENCY_NAME}:** {money:,}{token_line}\n"
             f"📦 **Modules Unlocked:** {owned_count}/{len(MODULES)}\n"
             f"🗂️ **Threats Vanquished:** {threats_vanquished(p)}/{total_threats()}\n"
             f"⚡ **Unit Stats:** {format_unit_stats_line(get_player_combat_stats(p))}"

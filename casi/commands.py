@@ -115,6 +115,22 @@ def register_commands(bot):
             ephemeral=True,
         )
 
+    @bot.tree.command(
+        name="spawn_drop",
+        description="[Admin] Spawn a supply airdrop crate immediately for testing",
+    )
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    async def spawn_drop(interaction: discord.Interaction):
+        if interaction.channel_id != config.PUZZLE_CHANNEL_ID:
+            await interaction.response.send_message(
+                f"Supply drops can only be spawned in <#{config.PUZZLE_CHANNEL_ID}>.",
+                ephemeral=True,
+            )
+            return
+        await bot.spawn_airdrop(interaction.channel)
+        await interaction.response.send_message("🪂 Supply airdrop dropped!", ephemeral=True)
+
     @spawn_mob.autocomplete("mob")
     async def spawn_mob_autocomplete(
         interaction: discord.Interaction, current: str

@@ -5,6 +5,7 @@ import discord
 from discord.ext import commands
 
 from casi import config
+from casi.airdrop import SupplyDropView, build_airdrop_spawn_embed
 from casi.commands import register_commands
 from casi.emojis import load_app_emojis
 from casi.encounter import MobEncounter, pick_random_mob
@@ -24,12 +25,15 @@ class GameBot(commands.Bot):
         self.encounter_idle_event = asyncio.Event()
         self.encounter_idle_event.set()
         self.spawner_task: asyncio.Task | None = None
+        self.drop_task: asyncio.Task | None = None
 
     async def setup_hook(self):
         await load_app_emojis(self)
         self.add_view(PostFightView())
         if self.spawner_task is None or self.spawner_task.done():
             self.spawner_task = asyncio.create_task(self.auto_spawn_loop())
+        if self.drop_task is None or self.drop_task.done():
+            self.drop_task = asyncio.create_task(self.airdrop_loop())
         await self.tree.sync()
 
     async def on_ready(self):
@@ -93,6 +97,20 @@ class GameBot(commands.Bot):
             channel = self.get_channel(config.PUZZLE_CHANNEL_ID)
             if isinstance(channel, discord.TextChannel):
                 await self.start_encounter(channel)
+
+    async def spawn_airdrop(self, channel: discord.TextChannel):
+        await channel.send(embed=build_airdrop_spawn_embed(), view=SupplyDropView())
+
+    async def airdrop_loop(self):
+        await self.wait_until_ready()
+        while not self.is_closed():
+            wait_seconds = random.randint(config.DROP_MIN_SECONDS, config.DROP_MAX_SECONDS)
+            await asyncio.sleep(wait_seconds)
+            if not config.PUZZLE_CHANNEL_ID:
+                continue
+            channel = self.get_channel(config.PUZZLE_CHANNEL_ID)
+            if isinstance(channel, discord.TextChannel):
+                await self.spawn_airdrop(channel)
 
 
 bot = GameBot()

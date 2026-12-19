@@ -196,6 +196,26 @@ def get_module_inventory(player: dict | None) -> dict[str, int]:
     return inv
 
 
+def get_chest_tokens(player: dict | None) -> dict[str, int]:
+    """Return stackable free chest token counts for supply & vault chests."""
+    tokens = {"supply": 0, "vault": 0}
+    if player:
+        raw = player.get("chest_tokens", {})
+        if isinstance(raw, dict):
+            for key in ("supply", "vault"):
+                val = raw.get(key, 0)
+                if isinstance(val, int) and val > 0:
+                    tokens[key] = val
+    return tokens
+
+
+def format_tokens_line(tokens: dict[str, int]) -> str:
+    return (
+        f"{chest_emoji('supply')} Supply: **×{tokens['supply']}** • "
+        f"{chest_emoji('vault')} Vault: **×{tokens['vault']}**"
+    )
+
+
 def get_owned_modules(player: dict | None) -> list[str]:
     return list(get_module_inventory(player).keys())
 
@@ -456,13 +476,15 @@ def _load_roulette_font(size: int) -> ImageFont.ImageFont:
         return ImageFont.load_default()
 
 
-def _render_roulette_card(
-    mid: str,
+def render_roulette_card_shell(
+    rarity: str,
+    label: str,
+    icon: Image.Image | None,
     font_label: ImageFont.ImageFont,
     highlight: bool = False,
 ) -> Image.Image:
-    mod = MODULES[mid]
-    rc = ROULETTE_RARITY_PALETTE.get(mod["rarity"], ROULETTE_RARITY_PALETTE["common"])
+    """Render one CS:GO-style rarity card with a centered icon and label."""
+    rc = ROULETTE_RARITY_PALETTE.get(rarity, ROULETTE_RARITY_PALETTE["common"])
     card = Image.new("RGBA", (ROULETTE_CARD_W, ROULETTE_CARD_H), (0, 0, 0, 0))
     d = ImageDraw.Draw(card)
 
@@ -477,6 +499,26 @@ def _render_roulette_card(
     )
     d.rectangle([2, ROULETTE_CARD_H - 8, ROULETTE_CARD_W - 3, ROULETTE_CARD_H - 2], fill=rc["strip"])
 
+    if icon is not None:
+        ix = (ROULETTE_CARD_W - icon.width) // 2
+        iy = (ROULETTE_CARD_H - 26 - icon.height) // 2 + 2
+        card.alpha_composite(icon, (ix, iy))
+
+    text = label
+    while d.textlength(text, font=font_label) > ROULETTE_CARD_W - 10 and len(text) > 4:
+        text = text[:-2].rstrip() + "."
+    tw = d.textlength(text, font=font_label)
+    d.text(((ROULETTE_CARD_W - tw) / 2, ROULETTE_CARD_H - 22), text, fill=(242, 245, 250), font=font_label)
+    return card
+
+
+def _render_roulette_card(
+    mid: str,
+    font_label: ImageFont.ImageFont,
+    highlight: bool = False,
+) -> Image.Image:
+    mod = MODULES[mid]
+    icon = None
     sprite_path = os.path.join(MODULES_DIR, f"{mid}.png")
     if os.path.isfile(sprite_path):
         sprite = Image.open(sprite_path).convert("RGBA")
@@ -486,38 +528,24 @@ def _render_roulette_card(
         sw, sh = sprite.size
         scale = max(1, min(3, min(68 // max(1, sw), 68 // max(1, sh))))
         icon = sprite.resize((sw * scale, sh * scale), Image.Resampling.NEAREST)
-        ix = (ROULETTE_CARD_W - icon.width) // 2
-        iy = (ROULETTE_CARD_H - 26 - icon.height) // 2 + 2
-        card.alpha_composite(icon, (ix, iy))
-
-    name = mod["name"]
-    while d.textlength(name, font=font_label) > ROULETTE_CARD_W - 10 and len(name) > 4:
-        name = name[:-2].rstrip() + "."
-    tw = d.textlength(name, font=font_label)
-    d.text(((ROULETTE_CARD_W - tw) / 2, ROULETTE_CARD_H - 22), name, fill=(242, 245, 250), font=font_label)
-    return card
+    return render_roulette_card_shell(mod["rarity"], mod["name"], icon, font_label, highlight=highlight)
 
 
-def render_chest_animation_file(
-    chest_key: str,
-    dropped_id: str,
+def encode_roulette_gif(
+    header_text: str,
+    cards: list[Image.Image],
+    win_idx: int,
+    win_highlight_card: Image.Image,
+    filename_prefix: str,
 ) -> tuple[discord.File, str, float]:
-    """Render an animated CS:GO-style horizontal case roulette GIF landing on dropped_id."""
-    cfg = CHEST_TYPES[chest_key]
-    font_label = _load_roulette_font(11)
+    """Scroll a sequence of pre-rendered cards past the gold center needle and encode as GIF."""
     font_header = _load_roulette_font(10)
+    total_cards = len(cards)
 
-    total_cards = 36
-    win_idx = 30
-    strip_ids = [roll_chest_module(chest_key) for _ in range(total_cards)]
-    strip_ids[win_idx] = dropped_id
-
-    card_cache = {mid: _render_roulette_card(mid, font_label, highlight=False) for mid in set(strip_ids)}
     strip = Image.new("RGBA", (total_cards * ROULETTE_PITCH, ROULETTE_CARD_H), (0, 0, 0, 0))
-    for i, mid in enumerate(strip_ids):
-        strip.alpha_composite(card_cache[mid], (i * ROULETTE_PITCH, 0))
+    for i, card in enumerate(cards):
+        strip.alpha_composite(card, (i * ROULETTE_PITCH, 0))
 
-    # Static metallic case frame + bright gold center needle overlay
     frame_overlay = Image.new("RGBA", (ROULETTE_W, ROULETTE_H), (0, 0, 0, 0))
     od = ImageDraw.Draw(frame_overlay)
     od.rectangle([0, 0, ROULETTE_W - 1, ROULETTE_TRACK_TOP - 1], fill=(20, 22, 28, 255))
@@ -535,7 +563,7 @@ def render_chest_animation_file(
         [(0, ROULETTE_TRACK_TOP + ROULETTE_CARD_H), (ROULETTE_W - 1, ROULETTE_TRACK_TOP + ROULETTE_CARD_H)],
         fill=(50, 56, 68, 255),
     )
-    od.text((12, 3), f"{cfg['name'].upper()} // DECRYPTING DROP...", fill=(175, 185, 202, 255), font=font_header)
+    od.text((12, 3), header_text, fill=(175, 185, 202, 255), font=font_header)
 
     cx = ROULETTE_W // 2
     od.line([(cx, 12), (cx, ROULETTE_H - 13)], fill=(255, 214, 56, 235), width=2)
@@ -570,9 +598,8 @@ def render_chest_animation_file(
         frames.append(_compose_frame(strip, cur_center))
         durations.append(dur)
 
-    # Hold highlighted winning card under the center needle before reveal
     win_strip = strip.copy()
-    win_strip.alpha_composite(_render_roulette_card(dropped_id, font_label, highlight=True), (win_idx * ROULETTE_PITCH, 0))
+    win_strip.alpha_composite(win_highlight_card, (win_idx * ROULETTE_PITCH, 0))
     frames.append(_compose_frame(win_strip, end_x))
     durations.append(1300)
 
@@ -588,8 +615,33 @@ def render_chest_animation_file(
     )
     buf.seek(0)
     total_seconds = sum(durations) / 1000.0
-    filename = f"case_{chest_key}_{dropped_id}_{random.randint(1000, 9999)}.gif"
+    filename = f"{filename_prefix}_{random.randint(1000, 9999)}.gif"
     return discord.File(buf, filename=filename), f"attachment://{filename}", total_seconds
+
+
+def render_chest_animation_file(
+    chest_key: str,
+    dropped_id: str,
+) -> tuple[discord.File, str, float]:
+    """Render an animated CS:GO-style horizontal case roulette GIF landing on dropped_id."""
+    cfg = CHEST_TYPES[chest_key]
+    font_label = _load_roulette_font(11)
+
+    total_cards = 36
+    win_idx = 30
+    strip_ids = [roll_chest_module(chest_key) for _ in range(total_cards)]
+    strip_ids[win_idx] = dropped_id
+
+    card_cache = {mid: _render_roulette_card(mid, font_label, highlight=False) for mid in set(strip_ids)}
+    cards = [card_cache[mid] for mid in strip_ids]
+    win_card = _render_roulette_card(dropped_id, font_label, highlight=True)
+    return encode_roulette_gif(
+        f"{cfg['name'].upper()} // DECRYPTING DROP...",
+        cards,
+        win_idx,
+        win_card,
+        f"case_{chest_key}_{dropped_id}",
+    )
 
 
 # ==========================================
@@ -637,6 +689,7 @@ def build_avatar_embed(
 
 def build_chest_menu_embed(user: discord.abc.User, player: dict | None) -> discord.Embed:
     avail = get_money(player)
+    tokens = get_chest_tokens(player)
     owned = get_owned_modules(player)
     supply = CHEST_TYPES["supply"]
     vault = CHEST_TYPES["vault"]
@@ -644,8 +697,9 @@ def build_chest_menu_embed(user: discord.abc.User, player: dict | None) -> disco
     embed = discord.Embed(
         title="Albetri Module Chests",
         description=(
-            f"Spend {config.CURRENCY_NAME} earned by defeating threats to unlock new robot modules.\n\n"
+            f"Spend {config.CURRENCY_NAME} (or free Chest Tokens) to unlock new robot modules.\n\n"
             f"**Your {config.CURRENCY_NAME}:** {config.fmt_money(avail)}\n"
+            f"**Free Chest Tokens:** {format_tokens_line(tokens)}\n"
             f"**Modules Collected:** `{len(owned)}/{len(MODULES)}`"
         ),
         color=discord.Color.gold(),
@@ -762,6 +816,7 @@ class ChestView(discord.ui.View):
         data = load_combat_data()
         player = data.get(str(self.user_id))
         avail = get_money(player)
+        tokens = get_chest_tokens(player)
         equipped = get_equipped(player)
 
         for chest_key, style in (
@@ -769,11 +824,17 @@ class ChestView(discord.ui.View):
             ("vault", discord.ButtonStyle.success),
         ):
             cfg = CHEST_TYPES[chest_key]
+            tok_count = tokens[chest_key]
+            label = (
+                f"Open {cfg['name']} (FREE Token • {tok_count} left)"
+                if tok_count > 0
+                else f"Open {cfg['name']} ({cfg['cost']} {config.CURRENCY_NAME})"
+            )
             btn = discord.ui.Button(
-                label=f"Open {cfg['name']} ({cfg['cost']} {config.CURRENCY_NAME})",
+                label=label,
                 emoji=chest_emoji(chest_key),
                 style=style,
-                disabled=avail < cfg["cost"],
+                disabled=(tok_count <= 0 and avail < cfg["cost"]),
                 row=0,
             )
 
@@ -836,10 +897,12 @@ class ChestView(discord.ui.View):
         data = load_combat_data()
         player = get_player(data, self.user_id, self.user_name)
         avail = get_money(player)
+        tokens = get_chest_tokens(player)
+        use_token = tokens[chest_key] > 0
 
-        if avail < cfg["cost"]:
+        if not use_token and avail < cfg["cost"]:
             await interaction.response.send_message(
-                f"Not enough {config.CURRENCY_NAME} (need {config.fmt_money(cfg['cost'])}, you have {config.fmt_money(avail)}).",
+                f"Not enough {config.CURRENCY_NAME} or tokens (need {config.fmt_money(cfg['cost'])}, you have {config.fmt_money(avail)}).",
                 ephemeral=True,
             )
             return
@@ -848,7 +911,15 @@ class ChestView(discord.ui.View):
         try:
             inv = get_module_inventory(player)
 
-            player["money"] = avail - cfg["cost"]
+            if use_token:
+                tokens[chest_key] -= 1
+                player["chest_tokens"] = tokens
+                cost_note = "1 Free Token"
+            else:
+                player["money"] = avail - cfg["cost"]
+                player["chest_tokens"] = tokens
+                cost_note = f"-{cfg['cost']} {config.CURRENCY_NAME}"
+
             dropped_id = roll_chest_module(chest_key)
             is_dup = dropped_id in inv
             mod = MODULES[dropped_id]
@@ -873,7 +944,7 @@ class ChestView(discord.ui.View):
             rolling_embed = discord.Embed(
                 title=f"Opening {cfg['name']}...",
                 description=(
-                    f"{chest_emoji(chest_key)} Decrypting module drop (`-{cfg['cost']} {config.CURRENCY_NAME}`)...\n"
+                    f"{chest_emoji(chest_key)} Decrypting module drop (`{cost_note}`)...\n"
                     "Watch the center line!"
                 ),
                 color=discord.Color.dark_grey(),
@@ -895,15 +966,21 @@ class ChestView(discord.ui.View):
             preview_file, preview_url = render_avatar_file(preview_eq, colors, prefix="drop")
 
             new_avail = get_money(player)
+            new_tokens = get_chest_tokens(player)
             drop_title = "🔁 DUPLICATE MODULE" if is_dup else "🆕 NEW MODULE"
             bonus = format_module_bonus(dropped_id)
+            token_note = (
+                f"\n**Remaining Tokens:** {format_tokens_line(new_tokens)}"
+                if (new_tokens["supply"] > 0 or new_tokens["vault"] > 0)
+                else ""
+            )
             embed = discord.Embed(
                 title=drop_title,
                 description=(
                     f"{rarity_emoji(mod['rarity'])} **{rmeta['tag']} MODULE:** {mod['name']}\n"
                     f"**Slot:** {SLOT_LABELS[mod['slot']]}\n"
                     f"**Bonus:** `{bonus}`\n\n"
-                    f"**Remaining Scraps:** {config.fmt_money(new_avail)}"
+                    f"**Remaining Scraps:** {config.fmt_money(new_avail)}{token_note}"
                 ),
                 color=rmeta["color"],
             )

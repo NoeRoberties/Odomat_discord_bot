@@ -33,6 +33,8 @@ ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 
 SPAWN_MIN_SECONDS = 2 * 60       # 2 minutes
 SPAWN_MAX_SECONDS = 5 * 60       # 5 minutes
+DROP_MIN_SECONDS = 60 * 60       # 1 hour
+DROP_MAX_SECONDS = 2 * 60 * 60   # 2 hours
 REGISTRATION_SECONDS = 45        # Time players have to click Join Fight
 TURN_TRANSITION_DELAY = 0.6      # Brief breath between early-finished prompts
 AFK_DROP_MISSES = 2              # Drop non-responding unit from wait list after 2 missed prompts

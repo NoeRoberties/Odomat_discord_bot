@@ -51,5 +51,6 @@ def get_player(data: dict, user_id: int, display_name: str) -> dict:
     p.setdefault("equipped", {"leg": "legDefault", "left": "leftDefault", "right": "rightDefault"})
     p.setdefault("owned_colors", {"body": ["white"], "energy": ["pink"]})
     p.setdefault("equipped_colors", {"body": "white", "energy": "pink"})
+    p.setdefault("chest_tokens", {"supply": 0, "vault": 0})
 
     return p
