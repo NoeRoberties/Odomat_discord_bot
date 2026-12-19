@@ -340,4 +340,4 @@ class PostFightView(discord.ui.View):
         player = data.get(str(interaction.user.id))
         embed = build_chest_menu_embed(interaction.user, player)
         view = ChestView(interaction.user.id, interaction.user.display_name)
-        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        await interaction.response.send_message(embed=embed, view=view)
