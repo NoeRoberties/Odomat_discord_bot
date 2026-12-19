@@ -2,8 +2,18 @@ import discord
 from discord import app_commands
 
 from casi import config
+from casi.airdrop import (
+    SupplyDropView,
+    build_airdrop_spawn_embed,
+    make_chest_lot,
+    make_color_lot,
+    make_module_lot,
+)
 from casi.emojis import rarity_emoji, tier_emoji
 from casi.avatar import (
+    BODY_COLORS,
+    CHEST_TYPES,
+    ENERGY_COLORS,
     MODULES,
     RARITY_META,
     ChestView,
@@ -130,6 +140,141 @@ def register_commands(bot):
             return
         await bot.spawn_airdrop(interaction.channel)
         await interaction.response.send_message("🪂 Supply airdrop dropped!", ephemeral=True)
+
+    @bot.tree.command(
+        name="drop",
+        description="[Admin] Launch a claimable CS:GO drop crate (module, scrap, chest, color, or any)",
+    )
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(
+        category="Type of drop pool (choose Any to mix modules, scrap, chests & colors)",
+        item="Optional specific module, chest, or color to guarantee",
+        amount="Optional exact Scrap amount (used when category is Scrap)",
+    )
+    @app_commands.choices(
+        category=[
+            app_commands.Choice(name="Any (Modules, Scrap, Chests & Colors)", value="any"),
+            app_commands.Choice(name="Module", value="module"),
+            app_commands.Choice(name="Scrap", value="scrap"),
+            app_commands.Choice(name="Chest", value="chest"),
+            app_commands.Choice(name="Color / Paint", value="color"),
+        ]
+    )
+    async def drop_command(
+        interaction: discord.Interaction,
+        category: app_commands.Choice[str] | None = None,
+        item: str | None = None,
+        amount: app_commands.Range[int, 1, 100_000] | None = None,
+    ):
+        cat = category.value if category else "any"
+        forced_lot: dict | None = None
+
+        if item:
+            raw = item.strip()
+            low = raw.lower()
+            # Resolve by prefixed value or raw ID/name
+            if raw.startswith("module:") and raw[7:] in MODULES:
+                forced_lot = make_module_lot(raw[7:])
+            elif raw.startswith("chest:") and raw[6:] in CHEST_TYPES:
+                forced_lot = make_chest_lot(raw[6:])
+            elif raw.startswith("body:") and raw[5:] in BODY_COLORS:
+                forced_lot = make_color_lot("body", raw[5:])
+            elif raw.startswith("energy:") and raw[7:] in ENERGY_COLORS:
+                forced_lot = make_color_lot("energy", raw[7:])
+            elif raw in MODULES:
+                forced_lot = make_module_lot(raw)
+            elif low in CHEST_TYPES:
+                forced_lot = make_chest_lot(low)
+            else:
+                for mid, mod in MODULES.items():
+                    if mid.lower() == low or mod["name"].lower() == low:
+                        forced_lot = make_module_lot(mid)
+                        break
+                if forced_lot is None:
+                    for ckey, cfg in CHEST_TYPES.items():
+                        if cfg["name"].lower() == low:
+                            forced_lot = make_chest_lot(ckey)
+                            break
+                if forced_lot is None:
+                    for ckind, table in (("body", BODY_COLORS), ("energy", ENERGY_COLORS)):
+                        for cid, info in table.items():
+                            if info["cost"] > 0 and (cid.lower() == low or info["name"].lower() == low):
+                                forced_lot = make_color_lot(ckind, cid)
+                                break
+                        if forced_lot is not None:
+                            break
+
+            if forced_lot is None:
+                await interaction.response.send_message(
+                    f"Unknown item `{item}`. Pick one from the autocomplete list.",
+                    ephemeral=True,
+                )
+                return
+
+            lot_cat = "chest" if forced_lot["kind"] == "token" else forced_lot["kind"]
+            if cat != "any" and lot_cat != cat:
+                await interaction.response.send_message(
+                    f"`{forced_lot['label']}` belongs to **{lot_cat}**, not **{cat}**.",
+                    ephemeral=True,
+                )
+                return
+
+        if amount is not None and cat not in ("scrap", "any"):
+            await interaction.response.send_message(
+                "`amount` only applies when `category` is **Scrap** (or **Any**).",
+                ephemeral=True,
+            )
+            return
+
+        if amount is not None and forced_lot is None:
+            cat = "scrap"
+
+        embed = build_airdrop_spawn_embed(
+            category=cat, forced_lot=forced_lot, scrap_amount=amount
+        )
+        view = SupplyDropView(
+            category=cat, forced_lot=forced_lot, scrap_amount=amount
+        )
+        await interaction.channel.send(embed=embed, view=view)
+        await interaction.response.send_message("🪂 Custom drop launched!", ephemeral=True)
+
+    @drop_command.autocomplete("item")
+    async def drop_item_autocomplete(
+        interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        chosen_cat = getattr(interaction.namespace, "category", None) or "any"
+        query = current.lower()
+        choices: list[app_commands.Choice[str]] = []
+
+        if chosen_cat in ("any", "chest"):
+            for ckey, cfg in CHEST_TYPES.items():
+                choices.append(app_commands.Choice(name=f"Chest: {cfg['name']}", value=f"chest:{ckey}"))
+
+        if chosen_cat in ("any", "module"):
+            for mid, mod in MODULES.items():
+                if mod["rarity"] == "starter":
+                    continue
+                rmeta = RARITY_META[mod["rarity"]]
+                choices.append(
+                    app_commands.Choice(name=f"Module [{rmeta['tag']}]: {mod['name']}", value=f"module:{mid}")
+                )
+
+        if chosen_cat in ("any", "color"):
+            for ckind, label, table in (
+                ("body", "Body Paint", BODY_COLORS),
+                ("energy", "Energy Glow", ENERGY_COLORS),
+            ):
+                for cid, info in table.items():
+                    if info["cost"] <= 0:
+                        continue
+                    choices.append(
+                        app_commands.Choice(name=f"{label}: {info['name']}", value=f"{ckind}:{cid}")
+                    )
+
+        if query:
+            choices = [c for c in choices if query in c.name.lower() or query in c.value.lower()]
+        return choices[:25]
 
     @spawn_mob.autocomplete("mob")
     async def spawn_mob_autocomplete(
